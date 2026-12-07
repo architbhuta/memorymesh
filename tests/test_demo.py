@@ -29,8 +29,6 @@ def test_demo_matches_spec_except_dependency_checks(result):
     assert core == []
 
 
-@pytest.mark.xfail(strict=True, reason="stale propagation and dependency capture land with deps.py; "
-                                        "remove this marker then")
 def test_demo_matches_spec_fully(result):
     _, mismatches = result
     assert [str(m) for m in mismatches] == []

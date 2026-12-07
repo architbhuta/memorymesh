@@ -24,7 +24,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 
-from . import config, temporal
+from . import config, deps, temporal
 from .llm import LLM, LLMError, LLMUnavailable
 from .models import Fact
 from .normalize import (cardinality, is_refinement, match_attribute, norm_attribute,
@@ -89,7 +89,8 @@ class Outcome:
 
 
 class Hooks:
-    """Default behaviour; provenance.py and deps.py provide richer implementations."""
+    """The real behaviour: confidence from the attached sources, dependency capture and
+    staleness propagation from deps.py. Subclass and override to observe or stub them."""
 
     def confidence(self, store: Store, fact_id: int) -> float:
         """Noisy-OR over the distinct sources attached to the fact (PLAN.md §6.5)."""
@@ -98,10 +99,10 @@ class Hooks:
 
     def capture_dependencies(self, store: Store, fact_id: int,
                              keys: list[tuple[str, str, str]], now: str) -> None:
-        pass
+        deps.capture_dependencies(store, fact_id, keys, now)
 
     def propagate(self, store: Store, old: Fact, new: Fact, now: str) -> list[int]:
-        return []
+        return deps.propagate(store, old, new, now)
 
 
 @dataclass
