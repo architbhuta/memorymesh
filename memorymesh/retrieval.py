@@ -25,7 +25,7 @@ for, that slot wins, and a global slot answers when the context has no slot of i
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from . import config, provenance, temporal
 from .llm import LLM
@@ -53,12 +53,21 @@ def _refuse(q: ParsedQuery, answer_: str, explanation: str = "") -> Answer:
 
 # -- entry points ------------------------------------------------------------------
 
-def ask(store: Store, question: str, *, now: str, llm: LLM | None = None) -> Answer:
-    """Parse `question` against the store's vocabulary and answer it. `now` is the simulated clock."""
+def ask(store: Store, question: str, *, now: str, llm: LLM | None = None,
+        as_of: str | None = None) -> Answer:
+    """Parse `question` against the store's vocabulary and answer it. `now` is the simulated clock.
+
+    `as_of` is the UI's date picker. It beats any date in the question text and turns a CURRENT
+    question into AS_OF; HISTORY is filtered by it; STALE and DISPUTED ignore it."""
+    if as_of is not None:
+        temporal.check_date(as_of)
     slots = store.slots()
     q = parse(question, now=now, known_subjects=store.subjects(),
               known_attributes=sorted({a for _, a, _ in slots}),
               known_contexts=sorted({c for _, _, c in slots}), llm=llm)
+    if as_of is not None and not q.problems:
+        q = replace(q, date=as_of, range=None,
+                    intent="AS_OF" if q.intent in ("CURRENT", "AS_OF") else q.intent)
     return answer(store, q)
 
 
@@ -155,7 +164,9 @@ def _validity(f: Fact) -> str:
     return f"Valid since {f.valid_from}." if f.valid_to is None else f"Valid {f.valid_from} to {f.valid_to}."
 
 
-def _lineage(store: Store, f: Fact) -> list[str]:
+def lineage(store: Store, f: Fact) -> list[str]:
+    """What this fact did to others, e.g. "Supersedes Python 3.10 (historical)." Links that point
+    AT the fact are not its own lineage."""
     out = []
     for link in store.links(f.id):
         if link.from_fact != f.id:
@@ -166,7 +177,7 @@ def _lineage(store: Store, f: Fact) -> list[str]:
 
 
 def _fact_line(store: Store, f: Fact, prefix: str) -> str:
-    parts = [_validity(f), f"Source: {provenance.describe_sources(store, f.id)}.", *_lineage(store, f)]
+    parts = [_validity(f), f"Source: {provenance.describe_sources(store, f.id)}.", *lineage(store, f)]
     if f.stale_reason:
         parts.append(f"May be outdated: {f.stale_reason}.")
     return prefix + " ".join(parts)

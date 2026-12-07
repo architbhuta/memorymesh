@@ -353,3 +353,40 @@ def test_contexts_that_only_the_store_knows_are_understood():
 def test_stale_can_be_scoped_to_an_attribute(dr):
     assert "Nothing is flagged" in A(dr, "Which billing-api database facts are outdated?").answer
     assert "python_wheel_target" in A(dr, "Which billing-api python wheel target facts are outdated?").answer
+
+
+# -- the UI's optional "as of" date ------------------------------------------------
+
+def test_as_of_picker_turns_a_current_question_into_a_dated_one(dr):
+    a = ask(dr.store, "What Python version does prod-server-1 run?", now=NOW, as_of="2026-01-20")
+    assert a.answer == "Python 3.11" and a.query.intent == "AS_OF" and a.query.date == "2026-01-20"
+
+
+def test_as_of_picker_beats_a_date_typed_in_the_question(dr):
+    a = ask(dr.store, "What Python version did prod-server-1 run in December 2025?", now=NOW, as_of="2026-01-20")
+    assert a.answer == "Python 3.11" and a.query.range is None
+
+
+def test_as_of_picker_filters_history_and_leaves_stale_and_disputed_alone(dr):
+    h = ask(dr.store, "What is the history of prod-server-1's Python version?", now=NOW, as_of="2026-01-20")
+    assert h.answer == "Python 3.11 (2026-01-15 to 2026-03-01)"
+    s = ask(dr.store, "Which facts might be outdated?", now=NOW, as_of="2026-01-20")
+    assert s.query.intent == "STALE" and "billing-api" in s.answer
+
+
+@pytest.mark.parametrize("question", ["What does prod-server-1 run?", "Which facts might be outdated?"])
+def test_as_of_picker_is_validated_for_every_intent(dr, question):
+    with pytest.raises(ValueError):
+        ask(dr.store, question, now=NOW, as_of="soon")
+
+
+def test_as_of_picker_does_not_rescue_an_unreadable_question(dr):
+    a = ask(dr.store, "Tell me something", now=NOW, as_of="2026-01-20")
+    assert not a.ok and "subject" in a.answer and a.query.intent == "CURRENT"   # not turned into AS_OF
+
+
+def test_lineage_is_public_and_lists_only_the_facts_own_links(dr):
+    r09 = dr.store.get_fact(dr.fact_of["r09"])
+    assert retrieval.lineage(dr.store, r09) == ["Supersedes Python 3.10 (historical)."]
+    r15 = dr.store.get_fact(dr.fact_of["r15"])
+    assert retrieval.lineage(dr.store, r15) == ["Contradicts Python 3.12 (active)."]
