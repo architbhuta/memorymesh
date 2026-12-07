@@ -359,8 +359,8 @@ class Engine:
                             new_fact_id=fid, existing=old.id, refs={role: old.id}, stale=stale)
 
     def _corroborate(self, fact: Fact, n: _New) -> Outcome:
-        """R1: attach the source to the existing fact. A DISPUTED fact is promoted once its
-        confidence passes the ACTIVE fact's (§6.5)."""
+        """R1: attach the source to the existing fact. A DISPUTED fact is re-checked against R6
+        and promoted once it passes (§6.3 R1)."""
         before = fact.confidence
         added = self.store.attach_source(fact.id, n.source_id, n.observed_at, n.raw_text)
         after = self._refresh_confidence(fact.id)
@@ -382,13 +382,16 @@ class Engine:
                             stale=stale)
 
     def _maybe_promote(self, disputed: Fact, now: str):
-        """Place a DISPUTED fact on the timeline if it now out-weighs the fact it contradicts.
+        """Place a DISPUTED fact on the timeline once R6 would no longer dispute it, i.e. its
+        corroborated confidence is no longer below the rival's confidence minus TRUST_GAP. This
+        is the same line R6 draws, so corroboration never weakens a claim: a source that would
+        replace the active fact on its own still does after a weak source said the same first.
         Returns (fact id, stale ids, note) or None."""
         timeline = temporal.undisputed(self.store.slot_facts(*disputed.slot))
         pred = temporal.covering(timeline, disputed.valid_from)
         succ = temporal.successor(timeline, disputed.valid_from)
         rival = pred or succ
-        if rival is None or disputed.confidence <= rival.confidence + EPS:
+        if rival is None or disputed.confidence < rival.confidence - config.TRUST_GAP - EPS:
             return None
         if succ is not None:     # older than the current timeline: goes into the gap
             self.store.update_fact(disputed.id, status=HISTORICAL, valid_to=succ.valid_from)

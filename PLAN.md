@@ -233,7 +233,7 @@ Rules for LLM output:
 ### 6.5 Provenance and confidence
 - `confidence = 1 - Π(1 - trust_i)` over the **distinct** sources attached to the fact (noisy-OR).
 - Corroboration therefore always raises confidence and can never exceed 1. It is easy to explain on a slide.
-- A DISPUTED fact that gains independent sources is promoted (R1 re-checks R6) once its confidence passes the ACTIVE fact's.
+- A DISPUTED fact that gains independent sources is promoted once it passes the R6 re-check (R1): its confidence is no longer below the ACTIVE fact's minus 0.3. Using the R6 line keeps corroboration monotonic: a source that would replace the ACTIVE fact on its own still does after a weak source said the same thing first.
 - Answers show every source, with its trust and its wording.
 
 ### 6.6 Dependency propagation

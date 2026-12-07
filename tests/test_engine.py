@@ -271,14 +271,17 @@ def test_r6_uses_corroborated_confidence(eng, store):
 
 # -- promotion (R1 on a DISPUTED fact) -----------------------------------------------
 
-def test_disputed_fact_is_promoted_once_it_outweighs_the_active_one(eng, store, hooks):
-    _, new = py_timeline(eng)                                   # 3.12 active, confidence 0.9
+def test_disputed_fact_is_promoted_once_it_passes_the_trust_gap(eng, store, hooks):
+    # R1 re-checks R6: promote once confidence(disputed) >= confidence(active) - 0.3
+    _, new = py_timeline(eng)
+    eng.ingest(claim("3.12", source="ops-runbook"), "2026-03-05")      # 3.12 at 0.99: gap line 0.69
+    store.add_source("chat-2", "chat", 0.4)
     disputed = eng.ingest(claim("3.8", source="slack-random"), "2026-04-20").new_fact_id
     hooks.propagated.clear()
-    out = eng.ingest(claim("3.8", source="team-lead"), "2026-04-21")   # 0.82 < 0.9
+    out = eng.ingest(claim("3.8", source="chat-2"), "2026-04-21")      # 0.64 < 0.69
     assert out.rule == "R1-duplicate" and "promoted" not in out.refs
-    assert get(store, disputed).status == "DISPUTED"
-    out = eng.ingest(claim("3.8", source="lead-2"), "2026-04-22")      # 0.946 > 0.9
+    assert get(store, disputed).status == "DISPUTED" and hooks.propagated == []
+    out = eng.ingest(claim("3.8", source="team-lead"), "2026-04-22")   # 0.892 >= 0.69
     assert (out.action, out.rule, out.refs) == ("REJECT", "R1-duplicate",
                                                 {"corroborates": disputed, "promoted": disputed})
     d, a = get(store, disputed), get(store, new)
@@ -290,12 +293,31 @@ def test_disputed_fact_is_promoted_once_it_outweighs_the_active_one(eng, store, 
     assert len(store.slot_facts(*PY, ["ACTIVE"])) == 1
 
 
+def test_promotion_boundary_is_the_r6_boundary(eng, store):
+    # 0.9 active; disputed reaches exactly 0.6 = 0.9 - 0.3: R6 would not dispute it, so promote
+    py_timeline(eng)
+    store.add_source("chat-a", "chat", 0.2)
+    store.add_source("chat-b", "chat", 0.5)
+    disputed = eng.ingest(claim("3.8", source="chat-a"), "2026-04-20").new_fact_id
+    out = eng.ingest(claim("3.8", source="chat-b"), "2026-04-21")      # 1 - .8*.5 = 0.6
+    assert out.refs.get("promoted") == disputed
+
+
+def test_a_weak_dispute_never_blocks_a_source_that_would_replace_alone(eng, store):
+    # monotonicity: team-lead alone (0.7 >= 0.9 - 0.3) replaces 3.12, so slack + team-lead must too
+    _, new = py_timeline(eng)
+    disputed = eng.ingest(claim("3.8", source="slack-random"), "2026-04-20").new_fact_id
+    out = eng.ingest(claim("3.8", source="team-lead"), "2026-04-21")
+    assert out.refs.get("promoted") == disputed
+    assert [f.value for f in store.slot_facts(*PY, ["ACTIVE"])] == ["3.8"]
+    assert get(store, new).status == "HISTORICAL"
+
+
 def test_promotion_of_a_disputed_fact_older_than_the_active_one_goes_into_the_gap(eng, store):
     _, new = py_timeline(eng)
     disputed = eng.ingest(claim("3.8", source="slack-random"), "2026-04-20").new_fact_id
     newest = eng.ingest(claim("3.13", source="migration-notice", date="2026-05-01"), "2026-05-01").new_fact_id
-    eng.ingest(claim("3.8", source="team-lead"), "2026-05-02")
-    out = eng.ingest(claim("3.8", source="lead-2"), "2026-05-03")     # 0.946 > 0.9 of 3.12
+    out = eng.ingest(claim("3.8", source="team-lead"), "2026-05-02")  # 0.82 >= 0.9 - 0.3 of 3.12
     assert out.refs.get("promoted") == disputed
     d = get(store, disputed)
     assert (d.status, d.valid_from, d.valid_to) == ("HISTORICAL", "2026-04-20", "2026-05-01")
