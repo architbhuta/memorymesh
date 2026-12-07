@@ -1,0 +1,178 @@
+{
+  "_meta": {
+    "description": "Scripted MemoryMesh demo. Records are ingested in file order with the simulated clock set to observed_at. Every record carries the decision the engine must make; final_state is the memory after all records are ingested.",
+    "now": "2026-05-15",
+    "rule_labels": {
+      "R1-duplicate": "Same value already known for this slot and date: REJECT, attach source (corroboration).",
+      "R2-empty-slot": "Nothing known for this slot: ADD.",
+      "R2-other-context": "Nothing known for this context, but other contexts exist: COEXIST.",
+      "R3-multi-valued": "Attribute holds several values at once: COEXIST.",
+      "R4-superset": "New value refines the old one (token superset): MODIFY.",
+      "R5-out-of-order": "New fact is older than the current one: COEXIST in time, inserted as HISTORICAL.",
+      "R6-trust-gap": "Low-trust single source contradicts a trusted current fact: REJECT, kept as DISPUTED.",
+      "R7-replace": "Newer value for a single-valued slot: REPLACE."
+    },
+    "fact_ids": "A record that creates a fact gives that fact the record's id (r01, r02, ...). Records that only corroborate create no fact."
+  },
+  "sources": [
+    {"name": "ops-runbook",      "kind": "document", "trust": 0.9},
+    {"name": "migration-notice", "kind": "document", "trust": 0.9},
+    {"name": "eng-wiki",         "kind": "document", "trust": 0.85},
+    {"name": "monitoring-agent", "kind": "sensor",   "trust": 0.85},
+    {"name": "team-lead",        "kind": "human",    "trust": 0.7},
+    {"name": "slack-random",     "kind": "chat",     "trust": 0.4}
+  ],
+  "attributes": {
+    "python_version":      {"cardinality": "single", "value_type": "version", "aliases": ["py version", "python", "python ver", "py"]},
+    "python_wheel_target": {"cardinality": "single", "value_type": "version", "aliases": ["wheel target", "wheel python"]},
+    "os":                  {"cardinality": "single", "value_type": "text",    "aliases": ["operating system", "os version"]},
+    "database":            {"cardinality": "single", "value_type": "text",    "aliases": ["db", "db engine", "database engine"]},
+    "chat_tools":          {"cardinality": "multi",  "value_type": "text",    "aliases": ["chat tool", "messaging", "chat"]}
+  },
+  "records": [
+    {
+      "id": "r01", "observed_at": "2025-11-01", "source": "ops-runbook",
+      "raw_text": "prod-server-1 runs Python 3.10.",
+      "fact": {"subject": "prod-server-1", "attribute": "python_version", "value": "Python 3.10", "context": null, "effective_date": null},
+      "depends_on": [],
+      "expected": {"action": "ADD", "rule": "R2-empty-slot", "new_fact_status": "ACTIVE"}
+    },
+    {
+      "id": "r02", "observed_at": "2025-11-02", "source": "ops-runbook",
+      "raw_text": "prod-server-1 runs Ubuntu 22.04.",
+      "fact": {"subject": "prod-server-1", "attribute": "os", "value": "Ubuntu 22.04", "context": null, "effective_date": null},
+      "depends_on": [],
+      "expected": {"action": "ADD", "rule": "R2-empty-slot", "new_fact_status": "ACTIVE"}
+    },
+    {
+      "id": "r03", "observed_at": "2025-11-03", "source": "eng-wiki",
+      "raw_text": "billing-api is pinned to wheels built for Python 3.10, matching prod-server-1.",
+      "fact": {"subject": "billing-api", "attribute": "python_wheel_target", "value": "3.10", "context": null, "effective_date": null},
+      "depends_on": [{"subject": "prod-server-1", "attribute": "python_version", "context": null}],
+      "expected": {"action": "ADD", "rule": "R2-empty-slot", "new_fact_status": "ACTIVE", "assumed_value": "3.10"}
+    },
+    {
+      "id": "r04", "observed_at": "2025-11-05", "source": "eng-wiki",
+      "raw_text": "In production, billing-api uses Postgres.",
+      "fact": {"subject": "billing-api", "attribute": "database", "value": "Postgres", "context": "production", "effective_date": null},
+      "depends_on": [],
+      "expected": {"action": "ADD", "rule": "R2-empty-slot", "new_fact_status": "ACTIVE"}
+    },
+    {
+      "id": "r05", "observed_at": "2025-11-05", "source": "eng-wiki",
+      "raw_text": "In staging, billing-api runs on SQLite.",
+      "fact": {"subject": "billing-api", "attribute": "database", "value": "SQLite", "context": "staging", "effective_date": null},
+      "depends_on": [],
+      "expected": {"action": "COEXIST", "rule": "R2-other-context", "new_fact_status": "ACTIVE"}
+    },
+    {
+      "id": "r06", "observed_at": "2025-11-10", "source": "team-lead",
+      "raw_text": "The team uses Slack for chat.",
+      "fact": {"subject": "team", "attribute": "chat_tools", "value": "Slack", "context": null, "effective_date": null},
+      "depends_on": [],
+      "expected": {"action": "ADD", "rule": "R2-empty-slot", "new_fact_status": "ACTIVE"}
+    },
+    {
+      "id": "r07", "observed_at": "2026-01-08", "source": "team-lead",
+      "raw_text": "We also started using Discord for community chat.",
+      "fact": {"subject": "team", "attribute": "chat_tools", "value": "Discord", "context": null, "effective_date": null},
+      "depends_on": [],
+      "expected": {"action": "COEXIST", "rule": "R3-multi-valued", "new_fact_status": "ACTIVE"}
+    },
+    {
+      "id": "r08", "observed_at": "2026-02-12", "source": "eng-wiki",
+      "raw_text": "billing-api's production database is Postgres 15.4 with pgvector.",
+      "fact": {"subject": "billing-api", "attribute": "db", "value": "Postgres 15.4 with pgvector", "context": "production", "effective_date": null},
+      "depends_on": [],
+      "expected": {"action": "MODIFY", "rule": "R4-superset", "new_fact_status": "ACTIVE", "refines": "r04"}
+    },
+    {
+      "id": "r09", "observed_at": "2026-03-01", "source": "migration-notice",
+      "raw_text": "prod-server-1 was migrated to Python 3.12 today.",
+      "fact": {"subject": "prod-server-1", "attribute": "python_version", "value": "Python 3.12", "context": null, "effective_date": "2026-03-01"},
+      "depends_on": [],
+      "expected": {"action": "REPLACE", "rule": "R7-replace", "new_fact_status": "ACTIVE", "supersedes": "r01", "stale": ["r03"]}
+    },
+    {
+      "id": "r10", "observed_at": "2026-03-01", "source": "migration-notice",
+      "raw_text": "As part of the same migration, prod-server-1 was upgraded to Ubuntu 24.04.",
+      "fact": {"subject": "prod-server-1", "attribute": "os", "value": "Ubuntu 24.04", "context": null, "effective_date": "2026-03-01"},
+      "depends_on": [],
+      "expected": {"action": "REPLACE", "rule": "R7-replace", "new_fact_status": "ACTIVE", "supersedes": "r02"}
+    },
+    {
+      "id": "r11", "observed_at": "2026-03-05", "source": "ops-runbook",
+      "raw_text": "Runbook update: confirmed prod-server-1 py version is 3.12.",
+      "fact": {"subject": "prod-server-1", "attribute": "py version", "value": "3.12", "context": null, "effective_date": null},
+      "depends_on": [],
+      "expected": {"action": "REJECT", "rule": "R1-duplicate", "new_fact_status": null, "corroborates": "r09"}
+    },
+    {
+      "id": "r12", "observed_at": "2026-03-10", "source": "team-lead",
+      "raw_text": "Reminder: the team still uses Slack.",
+      "fact": {"subject": "team", "attribute": "chat_tools", "value": "Slack", "context": null, "effective_date": null},
+      "depends_on": [],
+      "expected": {"action": "REJECT", "rule": "R1-duplicate", "new_fact_status": null, "corroborates": "r06", "note": "Same source as r06, so confidence must not rise."}
+    },
+    {
+      "id": "r13", "observed_at": "2026-04-10", "source": "eng-wiki",
+      "raw_text": "Postmortem note: from mid-January until the March migration, prod-server-1 ran Python 3.11 as an upgrade trial.",
+      "fact": {"subject": "prod-server-1", "attribute": "python_version", "value": "Python 3.11", "context": null, "effective_date": "2026-01-15"},
+      "depends_on": [],
+      "expected": {"action": "COEXIST", "rule": "R5-out-of-order", "new_fact_status": "HISTORICAL", "truncates": "r01"}
+    },
+    {
+      "id": "r14", "observed_at": "2026-04-12", "source": "monitoring-agent",
+      "raw_text": "Monitoring archive: prod-server-1 reported Python 3.10 on 2025-12-01.",
+      "fact": {"subject": "prod-server-1", "attribute": "python_version", "value": "3.10", "context": null, "effective_date": "2025-12-01"},
+      "depends_on": [],
+      "expected": {"action": "REJECT", "rule": "R1-duplicate", "new_fact_status": null, "corroborates": "r01", "note": "Corroborates a HISTORICAL fact: 2025-12-01 is inside r01's interval."}
+    },
+    {
+      "id": "r15", "observed_at": "2026-04-20", "source": "slack-random",
+      "raw_text": "pretty sure prod-server-1 is on python 3.8 now lol",
+      "fact": {"subject": "prod-server-1", "attribute": "python_version", "value": "python 3.8", "context": null, "effective_date": null},
+      "depends_on": [],
+      "expected": {"action": "REJECT", "rule": "R6-trust-gap", "new_fact_status": "DISPUTED", "contradicts": "r09"}
+    },
+    {
+      "id": "r16", "observed_at": "2026-05-02", "source": "monitoring-agent",
+      "raw_text": "Heartbeat from prod-server-1: python=3.12.0",
+      "fact": {"subject": "prod-server-1", "attribute": "python", "value": "3.12.0", "context": null, "effective_date": null},
+      "depends_on": [],
+      "expected": {"action": "REJECT", "rule": "R1-duplicate", "new_fact_status": null, "corroborates": "r09", "note": "3.12.0 normalizes to 3.12; alias 'python' maps to python_version."}
+    },
+    {
+      "id": "r17", "observed_at": "2026-05-10", "source": "team-lead",
+      "raw_text": "Staging billing-api has moved to Postgres 15.4 as well.",
+      "fact": {"subject": "billing-api", "attribute": "database", "value": "Postgres 15.4", "context": "staging", "effective_date": null},
+      "depends_on": [],
+      "expected": {"action": "REPLACE", "rule": "R7-replace", "new_fact_status": "ACTIVE", "supersedes": "r05", "note": "Trust 0.7 vs 0.85 is not a big enough gap for R6."}
+    }
+  ],
+  "final_state": {
+    "r01": {"slot": ["prod-server-1", "python_version", "global"], "value_norm": "3.10", "status": "HISTORICAL", "valid_from": "2025-11-01", "valid_to": "2026-01-15", "sources": ["ops-runbook", "monitoring-agent"], "confidence": 0.985, "stale": false},
+    "r02": {"slot": ["prod-server-1", "os", "global"], "value_norm": "ubuntu 22.04", "status": "HISTORICAL", "valid_from": "2025-11-02", "valid_to": "2026-03-01", "sources": ["ops-runbook"], "confidence": 0.9, "stale": false},
+    "r03": {"slot": ["billing-api", "python_wheel_target", "global"], "value_norm": "3.10", "status": "ACTIVE", "valid_from": "2025-11-03", "valid_to": null, "sources": ["eng-wiki"], "confidence": 0.85, "stale": true, "stale_reason_contains": ["prod-server-1", "python_version", "3.10", "3.12"]},
+    "r04": {"slot": ["billing-api", "database", "production"], "value_norm": "postgres", "status": "HISTORICAL", "valid_from": "2025-11-05", "valid_to": "2026-02-12", "sources": ["eng-wiki"], "confidence": 0.85, "stale": false},
+    "r05": {"slot": ["billing-api", "database", "staging"], "value_norm": "sqlite", "status": "HISTORICAL", "valid_from": "2025-11-05", "valid_to": "2026-05-10", "sources": ["eng-wiki"], "confidence": 0.85, "stale": false},
+    "r06": {"slot": ["team", "chat_tools", "global"], "value_norm": "slack", "status": "ACTIVE", "valid_from": "2025-11-10", "valid_to": null, "sources": ["team-lead"], "confidence": 0.7, "stale": false},
+    "r07": {"slot": ["team", "chat_tools", "global"], "value_norm": "discord", "status": "ACTIVE", "valid_from": "2026-01-08", "valid_to": null, "sources": ["team-lead"], "confidence": 0.7, "stale": false},
+    "r08": {"slot": ["billing-api", "database", "production"], "value_norm": "postgres 15.4 with pgvector", "status": "ACTIVE", "valid_from": "2026-02-12", "valid_to": null, "sources": ["eng-wiki"], "confidence": 0.85, "stale": false},
+    "r09": {"slot": ["prod-server-1", "python_version", "global"], "value_norm": "3.12", "status": "ACTIVE", "valid_from": "2026-03-01", "valid_to": null, "sources": ["migration-notice", "ops-runbook", "monitoring-agent"], "confidence": 0.9985, "stale": false},
+    "r10": {"slot": ["prod-server-1", "os", "global"], "value_norm": "ubuntu 24.04", "status": "ACTIVE", "valid_from": "2026-03-01", "valid_to": null, "sources": ["migration-notice"], "confidence": 0.9, "stale": false},
+    "r13": {"slot": ["prod-server-1", "python_version", "global"], "value_norm": "3.11", "status": "HISTORICAL", "valid_from": "2026-01-15", "valid_to": "2026-03-01", "sources": ["eng-wiki"], "confidence": 0.85, "stale": false},
+    "r15": {"slot": ["prod-server-1", "python_version", "global"], "value_norm": "3.8", "status": "DISPUTED", "valid_from": "2026-04-20", "valid_to": null, "sources": ["slack-random"], "confidence": 0.4, "stale": false},
+    "r17": {"slot": ["billing-api", "database", "staging"], "value_norm": "postgres 15.4", "status": "ACTIVE", "valid_from": "2026-05-10", "valid_to": null, "sources": ["team-lead"], "confidence": 0.7, "stale": false}
+  },
+  "final_links": [
+    {"from": "r08", "to": "r04", "type": "REFINES"},
+    {"from": "r09", "to": "r01", "type": "SUPERSEDES"},
+    {"from": "r10", "to": "r02", "type": "SUPERSEDES"},
+    {"from": "r15", "to": "r09", "type": "CONTRADICTS"},
+    {"from": "r17", "to": "r05", "type": "SUPERSEDES"}
+  ],
+  "final_dependencies": [
+    {"fact": "r03", "dep_subject": "prod-server-1", "dep_attribute": "python_version", "dep_context": "global", "assumed_value": "3.10"}
+  ]
+}

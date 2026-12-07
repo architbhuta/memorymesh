@@ -2,7 +2,7 @@
 
 **Hackathon:** SpectoV National Hackathon (SNH'26), AI Track, Challenge SNH-AI-03
 **Mode:** Individual (the rules allow individual entries only), one-day build (about 12 working hours)
-**Repo:** `github.com/architbhuta/snh26-ai-03-memorymesh` (private until submission)
+**Repo:** `github.com/architbhuta/memorymesh` (private until submission)
 **Deadline:** end of day 2026-12-08, as told by the participant. The site lists 6 Dec 2026 with no time or timezone, so confirm with the organisers (support@spectov.in).
 
 ---
@@ -170,14 +170,19 @@ ATTRIBUTES = {
   ...
 }
 ```
-Unknown attributes default to `single`. Subjects are slugified (lowercased, with spaces turned into `-`), and there is an alias map for them too.
+Each attribute also has a `value_type` (`version` or `text`). Unknown attributes default to `single` and `text`. Subjects are slugified (lowercased, with spaces turned into `-`), and there is an alias map for them too. `data/demo_facts.json` repeats the registry so the dataset is self-contained, and a test asserts the two copies match.
 
 ## 6. Core algorithms
 
 ### 6.1 Extraction
 With an LLM, free text becomes JSON as described in §11. With no key, the UI offers a **structured form** (subject, attribute, value, context, date, source). The scripted demo data ships **pre-structured** alongside its raw text, so the demo never depends on live extraction.
 
-Normalization is deterministic: lowercase, trim, collapse whitespace, apply alias maps, and for version-like values extract `\d+(\.\d+)*` and drop a trailing `.0`.
+Normalization is deterministic:
+- **Attributes:** lowercase, turn spaces and hyphens into `_`, then apply the alias map ("py version" becomes `python_version`).
+- **Values:** lowercase, trim and collapse whitespace.
+- **Version values:** only for `value_type: version`, extract `\d+(\.\d+)*` and drop trailing `.0` parts ("3.12.0" becomes "3.12"). Text values such as "Postgres 15.4 with pgvector" are never reduced to a number.
+
+`tests/test_dataset.py` holds the reference implementation, and `normalize.py` must match it.
 
 ### 6.2 Slot lookup
 For a new fact N in slot `(s, a, c)`:
@@ -196,8 +201,22 @@ R1 to R3 end the decision as soon as one matches. R4 only classifies the relatio
 | R3 | Multi-valued | Attribute cardinality is `multi` | **COEXIST** (insert as ACTIVE) |
 | R4 | Relation | Single-valued slot with a different value. Compare with the fact covering N's date. | If the new tokens are a strict superset of the old tokens: **MODIFY**. Otherwise, if the LLM is available, it chooses REPLACE, MODIFY or COEXIST. Otherwise: **REPLACE**. |
 | R5 | Out-of-order | `N.valid_from < active.valid_from` | **COEXIST (temporal)**. Insert N as HISTORICAL in the gap: `N.valid_to = successor.valid_from`, and truncate the predecessor to `valid_to = N.valid_from`. The ACTIVE fact never changes. Add a PRECEDES link. |
-| R6 | Trust gap | The R4 result would close an ACTIVE fact, and `trust(N) < trust(active) - 0.3`, and N has a single source | **REJECT** from active memory. Store N as DISPUTED and add a CONTRADICTS link. The ACTIVE fact is unchanged. |
+| R6 | Trust gap | The R4 result would close an ACTIVE fact, and `trust(N) < confidence(active) - 0.3`, and N has a single source | **REJECT** from active memory. Store N as DISPUTED and add a CONTRADICTS link. The ACTIVE fact is unchanged. |
 | R7 | Apply | Otherwise | REPLACE: close the old fact (`valid_to = N.valid_from`, HISTORICAL), insert N as ACTIVE, add SUPERSEDES. MODIFY: the same, but `value = merged_value` and the link is REFINES. |
+
+**Rule labels** are stored in `decisions.rule` and used by the golden test:
+
+| Label | Action |
+|---|---|
+| `R1-duplicate` | REJECT |
+| `R2-empty-slot` | ADD |
+| `R2-other-context` | COEXIST |
+| `R3-multi-valued` | COEXIST |
+| `R4-superset` | MODIFY (applied as in R7) |
+| `R4-llm` | Whatever the LLM chose (applied as in R7) |
+| `R5-out-of-order` | COEXIST |
+| `R6-trust-gap` | REJECT |
+| `R7-replace` | REPLACE |
 
 Rules for LLM output:
 - Its action must be one of REPLACE, MODIFY or COEXIST. Anything else falls back to REPLACE.
@@ -207,7 +226,8 @@ Rules for LLM output:
 ### 6.4 Temporal reasoning
 - Intervals are half-open: `[valid_from, valid_to)`. A NULL `valid_to` means "until now".
 - `as_of(s, a, c, date)` returns facts in the slot whose status is not DISPUTED and where `valid_from <= date < coalesce(valid_to, +inf)`.
-- `timeline(s, a, c)` returns all facts in the slot ordered by `valid_from`, including DISPUTED ones, which are marked.
+- `during(s, a, c, start, end)` handles month and year questions. It returns every non-DISPUTED fact whose interval overlaps `[start, end)`, so "in January 2026" gives both 3.10 and 3.11.
+- `timeline(s, a, c)` returns all facts in the slot ordered by `valid_from`. The UI marks DISPUTED facts in the timeline. The HISTORY answer leaves them out.
 - A **simulated clock** is used everywhere. Every engine call takes `now`, and every demo record carries `observed_at`. No code reads the wall clock, so behaviour is deterministic.
 
 ### 6.5 Provenance and confidence
@@ -223,19 +243,28 @@ Rules for LLM output:
 - UI: stale facts show a warning badge. There is an optional "Confirm still valid" button that clears the flag and updates `assumed_value`.
 
 ### 6.7 Ask: context-aware retrieval
-1. **Parse** the question into `{intent, subject, attribute, context, date}`. The intents are CURRENT, AS_OF, HISTORY, STALE, DISPUTED and SOURCES. The LLM is used when available. The fallback is keyword matching against the known subject and attribute aliases, plus a small date parser for "in January", "on 2026-01-20" and "last year".
+1. **Parse** the question into `{intent, subject, attribute, context, date, range}`. A single day sets `date`. A month or year sets `range = [start, end)`. The intents are CURRENT, AS_OF, HISTORY, STALE, DISPUTED and SOURCES. The LLM is used when available. The fallback is keyword matching against the known subject and attribute aliases, plus a small date parser for "in January", "on 2026-01-20" and "last year".
 2. **Look up** deterministically:
    - CURRENT returns the ACTIVE facts.
-   - AS_OF uses `as_of()`.
-   - HISTORY returns the timeline.
+   - AS_OF uses `as_of()`, or `during()` when the question gives a range.
+   - HISTORY returns the timeline without DISPUTED facts.
    - STALE and DISPUTED scan the status columns.
+   - SOURCES lists the sources of the ACTIVE facts.
    - If no context is given and several contexts exist, answer for each context with labels: "production: 3.12; staging: 3.11".
-3. **Answer** from a template. For example: "Python 3.12 (valid since 2026-03-01). Source: migration-notice (trust 0.9), corroborated by ops-runbook. Supersedes Python 3.11 (historical)." No LLM is needed to phrase answers.
+3. **Answer** from a template. The result has two parts:
+   - A short `answer`, for example "Python 3.12". The score is computed on this part.
+   - A longer `explanation`, for example "Valid since 2026-03-01. Source: migration-notice (trust 0.9), corroborated by ops-runbook and monitoring-agent. Supersedes Python 3.11 (historical)."
+
+   No LLM is needed to phrase answers.
 
 ### 6.8 Baseline
 `baseline/naive_memory.py` is an append-only list of raw sentences. It retrieves the top-k sentences by keyword overlap with the question and returns every value found in them. The same ingestion order and the same questions are used for both systems.
 
-**Metric:** each question in `demo_questions.json` has `expected` (values that must appear) and `forbidden` (values that must not appear, e.g. "3.10" for "what does prod run now?"). An answer is correct when it contains everything in `expected` and nothing in `forbidden`. The same scorer is applied to both systems.
+**Metric:** each question in `demo_questions.json` has `expected` (values that must appear) and `forbidden` (values that must not appear, e.g. "3.10" for "what does prod run now?").
+- An answer is correct when it contains everything in `expected` and nothing in `forbidden`.
+- Matching is case-insensitive and on token boundaries, so "3.1" never matches "3.10".
+- The same scorer is applied to both systems: MemoryMesh's short `answer`, and the baseline's joined top-k sentences.
+- The baseline stores each sentence with its source name, so that provenance questions are a fair comparison.
 
 ## 7. Project structure
 
@@ -293,21 +322,31 @@ Temperature 0. JSON mode where supported. Validate the result and retry once.
 
 ## 8. Demo dataset design
 
-Build this **first**, with Opus. Everything else is tested against it. It has about 20 ordered records across 4 subjects. Each record carries `observed_at`, a source, a structured fact, `depends_on` where relevant, and `expected: {action, rule, resulting_status}`.
+**Status: done.** The files are:
+- `data/demo_facts.json`: 17 records, 6 sources, 3 subjects.
+- `data/demo_questions.json`: 12 questions.
+- `tests/test_dataset.py`: 27 consistency checks, verified with planted errors.
 
-| Type | Example | Expected |
-|---|---|---|
-| Initial | Nov 2025: runbook says "prod-server-1 runs Python 3.10" | ADD |
-| Plain supersession | 2026-03-01: migration notice says "prod-server-1 moved to Python 3.12" | REPLACE (R7). 3.10 becomes HISTORICAL. |
-| Dependency | Nov 2025: "billing-api is pinned to wheels built for py3.10" depends on `prod-server-1.python_version` | Becomes stale after the 3.12 replace |
-| Duplicate | 2026-03-05: ops-runbook confirms prod-server-1 is on Python 3.12 | REJECT (R1), confidence rises |
-| Different context | "staging-server runs Python 3.11" vs production 3.12 | COEXIST (R2) |
-| Out-of-order | Observed 2026-04: "From mid-January until the migration, prod ran 3.11 as a trial" (effective 2026-01-15) | COEXIST temporal (R5), inserted HISTORICAL in the gap, 3.10 truncated |
-| Refinement | "DB is Postgres" then "DB is Postgres 15.4 with pgvector" | MODIFY (R4 superset) |
-| Low-trust contradiction | A chat message says "prod is on Python 3.8" | REJECT (R6), DISPUTED |
-| Additive | "Team uses Slack" then "Team also uses Discord" | COEXIST (R3) |
+Each record carries `observed_at`, a source, a structured fact, `depends_on` where relevant, and an `expected` block with the action, rule, resulting status and referenced facts. The file also holds the expected `final_state` for every fact, plus the expected links and dependencies. The golden test compares the engine's results against all of this.
 
-`demo_questions.json` holds 10 questions with `expected` and `forbidden` values. Examples: "What Python does prod run now?", "What did prod run on 2026-01-20?", "What did prod run in December 2025?", "What facts might be outdated?", "Is anything disputed?", "What Python does staging run?", "What database do we use?", "What chat tools does the team use?".
+| Record | Type | Example | Expected |
+|---|---|---|---|
+| r01 | Initial | 2025-11-01, ops-runbook: "prod-server-1 runs Python 3.10" | ADD (R2) |
+| r03 | Dependency | "billing-api is pinned to wheels built for Python 3.10" depends on `prod-server-1.python_version` | ADD. Becomes stale at r09. |
+| r05 | Different context | billing-api database: production "Postgres" vs staging "SQLite" | COEXIST (R2-other-context) |
+| r07 | Additive | "Team uses Slack", then "also Discord" | COEXIST (R3) |
+| r08 | Refinement | "Postgres", then "Postgres 15.4 with pgvector" | MODIFY (R4-superset) |
+| r09 | Plain supersession | 2026-03-01, migration-notice: "moved to Python 3.12" | REPLACE (R7). 3.10 becomes HISTORICAL and r03 becomes stale. |
+| r10 | Supersession (text value) | Ubuntu 22.04, then 24.04 | REPLACE (R7), not MODIFY |
+| r11 | Duplicate (via alias) | ops-runbook, "py version is 3.12" | REJECT (R1). r09 confidence goes from 0.9 to 0.99. |
+| r12 | Same-source repeat | team-lead says Slack again | REJECT (R1). Confidence stays at 0.7. |
+| r13 | Out-of-order | Observed 2026-04-10: "3.11 trial from mid-January" (effective 2026-01-15) | COEXIST (R5). Inserted HISTORICAL as [01-15, 03-01), and r01 truncated to end 01-15. |
+| r14 | Historical duplicate | monitoring-agent: "3.10 on 2025-12-01" | REJECT (R1), corroborates the HISTORICAL fact r01 |
+| r15 | Low-trust contradiction | slack-random: "python 3.8 now lol" | REJECT (R6). Stored as DISPUTED with a CONTRADICTS link. |
+| r16 | Duplicate (normalization) | Heartbeat "python=3.12.0" | REJECT (R1). r09 confidence reaches 0.9985. |
+| r17 | Moderate-trust replace | team-lead (0.7) replaces staging SQLite (0.85) | REPLACE (R7). The gap is too small for R6. |
+
+There are 12 questions: current, as-of a day, as-of a month (two of them, one spanning a change), history, stale, disputed, database with and without a context, chat tools, OS, and sources.
 
 ## 9. UI plan (Streamlit, single page)
 
@@ -336,13 +375,13 @@ Every row follows the loop: **plan, then build, then test (written alongside the
 | Hours | Task | Model | Done when |
 |---|---|---|---|
 | 0:00 to 0:30 | Setup: venv, requirements, `config.py`, `llm.py` (none/replay/openai_compat), pytest + FakeLLM | Sonnet | `pytest` runs, `llm.call_json` works in none and fake modes |
-| 0:30 to 1:30 | `demo_facts.json` and `demo_questions.json`, with expected decisions | **Opus** | About 20 records and 10 questions, consistent dates, every rule exercised |
+| 0:30 to 1:30 | `demo_facts.json` and `demo_questions.json`, with expected decisions | **Opus** | Done: 17 records, 12 questions, every rule exercised, 27 consistency tests green |
 | 1:30 to 2:15 | `normalize.py` and `store.py` with tests | Sonnet | CRUD, slot queries, normalization tests green |
 | 2:15 to 4:15 | `engine.py` (R1 to R7) and `temporal.py` with tests | **Opus** | One passing test per rule, `as_of` and gap insertion correct |
 | 4:15 to 5:00 | `provenance.py` and `deps.py` with tests | Sonnet | Noisy-OR, promotion and stale propagation tests green |
 | 5:00 to 5:45 | `extractor.py` and `query.py` (LLM and fallback) with tests | Sonnet | The fallback parser handles every demo question |
 | **5:45 checkpoint** | `scripts/run_demo.py --check` | | Every demo decision matches expected. Ugly but working. |
-| 5:45 to 6:45 | `retrieval.py`, baseline, `compare_baseline.py`, `test_demo_golden.py` | Sonnet | Accuracy numbers printed. MemoryMesh scores 9 or 10 out of 10. |
+| 5:45 to 6:45 | `retrieval.py`, baseline, `compare_baseline.py`, `test_demo_golden.py` | Sonnet | Accuracy numbers printed. MemoryMesh scores 12/12 (at least 11/12). |
 | 6:45 to 8:45 | `app.py`: all tabs, step-through, badges | Sonnet | Clickable demo, checked by running it |
 | 8:45 to 9:15 | Buffer: bug fixes only | | |
 | **9:15 feature freeze** | | | |
@@ -397,7 +436,7 @@ Question: {question}
 
 - **Side by side:** each module's tests are written in the same step as the module (§10). All tests run with `LLM_PROVIDER=none` or with FakeLLM, so they are deterministic and offline.
 - **Unit tests:** one test per rule R1 to R7. Each asserts the action, the rule and the resulting statuses and intervals of every affected fact.
-- **Golden test:** `test_demo_golden.py` ingests the full demo. It asserts every decision matches `expected`, and that MemoryMesh scores at least 9 of 10 on the questions while the baseline scores lower.
+- **Golden test:** `test_demo_golden.py` ingests the full demo. It asserts every decision matches `expected`, and that MemoryMesh scores at least 11 of 12 on the questions while the baseline scores lower.
 - **Failure cases handled on purpose:** malformed LLM JSON (retry, then rule default), unknown attributes (fuzzy match or new attribute), facts with no date (use `observed_at`), questions that fail to parse ("I couldn't tell which subject; known subjects are ...").
 
 ## 13. Risks and mitigations
@@ -432,6 +471,7 @@ Question: {question}
 5. **Conflicts (40s):**
    - A duplicate from a second source: REJECT, and confidence goes from 0.9 to 0.99.
    - A low-trust chat message saying 3.8: disputed, and the active fact stays.
-   - Staging 3.11: coexists by context.
-   - Postgres becomes Postgres 15.4: MODIFY.
+   - billing-api database in production vs staging: coexists by context.
+   - Postgres becomes Postgres 15.4 with pgvector: MODIFY.
+   - Ask "What did prod run in January 2026?" and get both 3.10 and 3.11, each with its dates.
 6. **Result (20s):** the compare tab, baseline x/10 vs MemoryMesh y/10, plus the decision log showing how few calls needed the LLM.

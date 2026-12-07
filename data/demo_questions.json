@@ -1,0 +1,93 @@
+{
+  "_meta": {
+    "description": "Questions asked after all demo records are ingested. Scoring: an answer is correct when its short `answer` text contains every `expected` string and no `forbidden` string (case-insensitive, matched on token boundaries so '3.1' never matches '3.10'). The same scorer is applied to MemoryMesh and the naive baseline.",
+    "now": "2026-05-15",
+    "date_semantics": "A single day is a point query (as_of). A month or year is a range: return every value whose interval overlaps it."
+  },
+  "questions": [
+    {
+      "id": "q01",
+      "question": "What Python version does prod-server-1 run now?",
+      "expected_parse": {"intent": "CURRENT", "subject": "prod-server-1", "attribute": "python_version", "context": null, "date": null, "range": null},
+      "expected": ["3.12"],
+      "forbidden": ["3.10", "3.11", "3.8"]
+    },
+    {
+      "id": "q02",
+      "question": "What Python version did prod-server-1 run on 2026-01-20?",
+      "expected_parse": {"intent": "AS_OF", "subject": "prod-server-1", "attribute": "python_version", "context": null, "date": "2026-01-20", "range": null},
+      "expected": ["3.11"],
+      "forbidden": ["3.10", "3.12", "3.8"]
+    },
+    {
+      "id": "q03",
+      "question": "What Python version did prod-server-1 run in December 2025?",
+      "expected_parse": {"intent": "AS_OF", "subject": "prod-server-1", "attribute": "python_version", "context": null, "date": null, "range": ["2025-12-01", "2026-01-01"]},
+      "expected": ["3.10"],
+      "forbidden": ["3.11", "3.12", "3.8"]
+    },
+    {
+      "id": "q04",
+      "question": "What Python version did prod-server-1 run in January 2026?",
+      "expected_parse": {"intent": "AS_OF", "subject": "prod-server-1", "attribute": "python_version", "context": null, "date": null, "range": ["2026-01-01", "2026-02-01"]},
+      "expected": ["3.10", "3.11"],
+      "forbidden": ["3.12", "3.8"]
+    },
+    {
+      "id": "q05",
+      "question": "What is the history of prod-server-1's Python version?",
+      "expected_parse": {"intent": "HISTORY", "subject": "prod-server-1", "attribute": "python_version", "context": null, "date": null, "range": null},
+      "expected": ["3.10", "3.11", "3.12"],
+      "forbidden": ["3.8"]
+    },
+    {
+      "id": "q06",
+      "question": "Which facts might be outdated?",
+      "expected_parse": {"intent": "STALE", "subject": null, "attribute": null, "context": null, "date": null, "range": null},
+      "expected": ["billing-api", "3.10"],
+      "forbidden": []
+    },
+    {
+      "id": "q07",
+      "question": "Is any information disputed?",
+      "expected_parse": {"intent": "DISPUTED", "subject": null, "attribute": null, "context": null, "date": null, "range": null},
+      "expected": ["3.8", "slack-random"],
+      "forbidden": []
+    },
+    {
+      "id": "q08",
+      "question": "What database does billing-api use?",
+      "expected_parse": {"intent": "CURRENT", "subject": "billing-api", "attribute": "database", "context": null, "date": null, "range": null},
+      "expected": ["pgvector", "production", "staging"],
+      "forbidden": ["sqlite"]
+    },
+    {
+      "id": "q09",
+      "question": "What database does billing-api use in staging?",
+      "expected_parse": {"intent": "CURRENT", "subject": "billing-api", "attribute": "database", "context": "staging", "date": null, "range": null},
+      "expected": ["postgres 15.4"],
+      "forbidden": ["sqlite", "pgvector"]
+    },
+    {
+      "id": "q10",
+      "question": "What chat tools does the team use?",
+      "expected_parse": {"intent": "CURRENT", "subject": "team", "attribute": "chat_tools", "context": null, "date": null, "range": null},
+      "expected": ["slack", "discord"],
+      "forbidden": []
+    },
+    {
+      "id": "q11",
+      "question": "What OS does prod-server-1 run?",
+      "expected_parse": {"intent": "CURRENT", "subject": "prod-server-1", "attribute": "os", "context": null, "date": null, "range": null},
+      "expected": ["24.04"],
+      "forbidden": ["22.04"]
+    },
+    {
+      "id": "q12",
+      "question": "Where does the information about prod-server-1's Python version come from?",
+      "expected_parse": {"intent": "SOURCES", "subject": "prod-server-1", "attribute": "python_version", "context": null, "date": null, "range": null},
+      "expected": ["migration-notice", "ops-runbook", "monitoring-agent"],
+      "forbidden": ["slack-random"]
+    }
+  ]
+}
