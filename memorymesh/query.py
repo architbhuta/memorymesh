@@ -19,6 +19,9 @@ a date or range, else CURRENT. Subjects match the known ones (hyphen, space and 
 interchangeable), else a hyphenated identifier such as "billing-api". Attributes match the
 registry names and aliases plus any extra known attributes; the longest phrase wins.
 
+Open-ended periods ("before March 2026", "since 2026", "between January and March") are refused
+with a problem, never answered as if they said "in"; only a day, a month or a year is supported.
+
 `problems` lists what the parser could not tell, in words fit to show the user (§12). A slot
 question with neither subject nor attribute is the only unanswerable case; subject alone or
 attribute alone can still be answered across the memory.
@@ -70,6 +73,7 @@ class When:
     date: str | None = None
     range: tuple[str, str] | None = None
     invalid: str | None = None      # text that looked like a date but is not one
+    open_ended: str | None = None   # "before March 2026": not a day, month or year; refused
 
 
 _MONTH_NUM = {m: i for i, names in enumerate(
@@ -79,6 +83,15 @@ _MONTH_NUM = {m: i for i, names in enumerate(
 _MONTH = r"(?P<m>" + "|".join(sorted(_MONTH_NUM, key=len, reverse=True)) + r")\.?"
 _PREP = r"(?:in|during|of|since|on|from|until|through|by|before|after|for)"
 _ORD = r"(?:st|nd|rd|th)?"
+
+# "before March 2026", "since 2026", "between January and March": open-ended or two-sided
+# periods. The parser answers for one day, month or year only, so these are refused rather than
+# read as "in March 2026" (which gives a wrong answer).
+_MONTH_ANY = r"(?:" + "|".join(sorted(_MONTH_NUM, key=len, reverse=True)) + r")\.?"
+_OPEN_ENDED = re.compile(
+    rf"\b(?:before|after|since|until|till|through|thru|by|from|prior\s+to|up\s+to|between)\s+"
+    rf"(?:(?:early|late|mid|the\s+(?:start|end|beginning|middle)\s+of)\s+)?"
+    rf"(?:\d{{4}}(?![\d.])|\d{{1,2}}{_ORD}\s+(?:of\s+)?{_MONTH_ANY}(?![\w-])|{_MONTH_ANY}(?![\w-]))", re.I)
 
 # (kind, regex). The earliest match in the text wins; at the same position the longest.
 _WHEN_PATTERNS = [
@@ -133,6 +146,8 @@ def _resolve(kind: str, m: re.Match, today: _dt.date) -> When:
 def parse_when(text: str, now: str) -> When:
     """The first date or range named in `text`, relative to the simulated clock `now`."""
     today = _dt.date.fromisoformat(temporal.check_date(now))
+    if m := _OPEN_ENDED.search(text):
+        return When(open_ended=m.group(0))
     hits = []
     for kind, rx in _WHEN_PATTERNS:
         for m in rx.finditer(text):
@@ -225,6 +240,9 @@ def _problems(question: str, intent: str, subject, attribute, when: When, known_
         attrs = ", ".join(known_attributes) or "(none)"
         out.append(f"I couldn't tell which subject or attribute you mean; known subjects are: {subs}; "
                    f"known attributes are: {attrs}.")
+    if when.open_ended and intent in SLOT_INTENTS:
+        out.append(f"I can answer for a day, a month or a year, not '{when.open_ended}'. "
+                   f"Ask for example \"in March 2026\" or \"on 2026-03-01\".")
     if when.invalid and when.date is None and when.range is None:
         out.append(f"I couldn't read the date {when.invalid!r}.")
     return tuple(out)

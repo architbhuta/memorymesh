@@ -139,7 +139,7 @@ def test_dates_follow_the_clock_that_was_passed_never_the_wall_clock():
 
 
 def test_first_date_in_the_text_wins():
-    assert parse_when("between 2026-01-20 and 2026-02-01", NOW).date == "2026-01-20"
+    assert parse_when("on 2026-01-20 or 2026-02-01", NOW).date == "2026-01-20"
 
 
 def test_iso_date_digits_are_not_misread_as_a_year():
@@ -385,3 +385,39 @@ def test_day_without_year_answers_for_that_day_not_the_month(demo_facts):
     store = demo.run(demo_facts).store
     a = ask(store, "What Python version did prod-server-1 run on January 5?", now=NOW)
     assert (a.query.date, a.answer) == ("2026-01-05", "Python 3.10")
+
+
+# -- open-ended dates are refused, never answered as "in" ---------------------------
+
+@pytest.mark.parametrize("text", [
+    "What Python version did prod-server-1 run before March 2026?",
+    "What Python version did prod-server-1 run after January 2026?",
+    "What Python version has prod-server-1 run since March?",
+    "What Python version did prod-server-1 run between January and March 2026?",
+    "What Python version did prod-server-1 run before 2026?",
+    "What Python version did prod-server-1 run until 2026-01-20?",
+    "What Python version did prod-server-1 run from 1 January 2026?",
+    "What Python version did prod-server-1 run prior to Feb 2026?",
+])
+def test_open_ended_dates_are_refused(text, demo_facts):
+    p = q(text, known_subjects=SUBJECTS)
+    assert p.date is None and p.range is None
+    assert any("not" in m and "day, a month or a year" in m for m in p.problems), p.problems
+    from memorymesh import demo
+    from memorymesh.retrieval import ask
+    a = ask(demo.run(demo_facts).store, text, now=NOW)
+    assert not a.ok and "Python" not in a.answer
+
+
+@pytest.mark.parametrize("text", [
+    "Where does the information about prod-server-1's Python version come from?",
+    "What Python version did prod-server-1 run as of 2025-12-31?",
+    "What Python version did prod-server-1 run in March 2026?",
+    "Which facts were reported by monitoring-agent?",
+])
+def test_ordinary_prepositions_are_not_open_ended(text):
+    assert not any("day, a month or a year" in m for m in q(text, known_subjects=SUBJECTS).problems)
+
+
+def test_stale_and_disputed_questions_ignore_open_ended_dates():
+    assert q("Which facts are stale since March?").problems == ()
