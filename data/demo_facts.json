@@ -119,7 +119,7 @@
       "raw_text": "Postmortem note: from mid-January until the March migration, prod-server-1 ran Python 3.11 as an upgrade trial.",
       "fact": {"subject": "prod-server-1", "attribute": "python_version", "value": "Python 3.11", "context": null, "effective_date": "2026-01-15"},
       "depends_on": [],
-      "expected": {"action": "COEXIST", "rule": "R5-out-of-order", "new_fact_status": "HISTORICAL", "truncates": "r01"}
+      "expected": {"action": "COEXIST", "rule": "R5-out-of-order", "new_fact_status": "HISTORICAL", "truncates": "r01", "precedes": "r09"}
     },
     {
       "id": "r14", "observed_at": "2026-04-12", "source": "monitoring-agent",
@@ -170,6 +170,7 @@
     {"from": "r09", "to": "r01", "type": "SUPERSEDES"},
     {"from": "r10", "to": "r02", "type": "SUPERSEDES"},
     {"from": "r15", "to": "r09", "type": "CONTRADICTS"},
+    {"from": "r13", "to": "r09", "type": "PRECEDES"},
     {"from": "r17", "to": "r05", "type": "SUPERSEDES"}
   ],
   "final_dependencies": [

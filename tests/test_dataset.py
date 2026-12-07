@@ -107,7 +107,7 @@ def test_references_point_to_earlier_fact_creating_records():
     order = {r["id"]: i for i, r in enumerate(RECORDS)}
     for r in RECORDS:
         e = r["expected"]
-        refs = [e[k] for k in ("refines", "supersedes", "corroborates", "contradicts", "truncates") if k in e]
+        refs = [e[k] for k in ("refines", "supersedes", "corroborates", "contradicts", "truncates", "precedes") if k in e]
         refs += e.get("stale", [])
         for ref in refs:
             assert order[ref] < order[r["id"]], (r["id"], ref)
@@ -189,7 +189,8 @@ def test_links_match_record_expectations():
     exp = set()
     for r in RECORDS:
         e = r["expected"]
-        for k, t in (("refines", "REFINES"), ("supersedes", "SUPERSEDES"), ("contradicts", "CONTRADICTS")):
+        for k, t in (("refines", "REFINES"), ("supersedes", "SUPERSEDES"), ("contradicts", "CONTRADICTS"),
+                     ("precedes", "PRECEDES")):
             if k in e:
                 exp.add((r["id"], e[k], t))
     assert exp == {(l["from"], l["to"], l["type"]) for l in FACTS["final_links"]}
