@@ -21,10 +21,9 @@ Extension points (`Hooks`) for provenance.py and deps.py:
 """
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass, field
 
-from . import config, deps, temporal
+from . import config, deps, provenance, temporal
 from .llm import LLM, LLMError, LLMUnavailable
 from .models import Fact
 from .normalize import (cardinality, is_refinement, match_attribute, norm_attribute,
@@ -89,13 +88,11 @@ class Outcome:
 
 
 class Hooks:
-    """The real behaviour: confidence from the attached sources, dependency capture and
-    staleness propagation from deps.py. Subclass and override to observe or stub them."""
+    """The real behaviour: confidence from provenance.py, dependency capture and staleness
+    propagation from deps.py. Subclass and override to observe or stub them."""
 
     def confidence(self, store: Store, fact_id: int) -> float:
-        """Noisy-OR over the distinct sources attached to the fact (PLAN.md §6.5)."""
-        trusts = [fs.trust for fs in store.fact_sources(fact_id)]
-        return 1 - math.prod(1 - t for t in trusts)
+        return provenance.confidence(store, fact_id)
 
     def capture_dependencies(self, store: Store, fact_id: int,
                              keys: list[tuple[str, str, str]], now: str) -> None:
