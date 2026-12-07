@@ -1,98 +1,134 @@
 # MemoryMesh: Conflict-Aware Long-Term AI Memory
 
-**Hackathon:** Spectov SNH'26, AI Track, Challenge SNH-AI-03
-**Mode:** Solo, one-day build (about 12 working hours)
-**Folder name:** `memorymesh` (repo/submission name: `snh26-ai-03-memorymesh`)
+**Hackathon:** SpectoV National Hackathon (SNH'26), AI Track, Challenge SNH-AI-03
+**Mode:** Individual (the rules allow individual entries only), one-day build (about 12 working hours)
+**Repo:** `github.com/architbhuta/snh26-ai-03-memorymesh` (private until submission)
+**Deadline:** end of day 2026-12-08, as told by the participant. The site lists 6 Dec 2026 with no time or timezone, so confirm with the organisers (support@spectov.in).
 
 ---
 
+## 0. What we must hand in (from the rules and submission page)
+
+| Deliverable | Notes |
+|---|---|
+| GitHub repo link | Public at submission time. Check the link in an incognito window. |
+| PPT (Google Drive link, PDF or slides, "anyone with link can view") | Format guide is at `snh.hiringspectov.com/submission/format/`. Read it before building the deck. |
+| Demo video | 5 minutes at most. Target is about 3 minutes. |
+| Form fields | Registration ID, Project ID, name, email, mobile, problem statement, proposed solution, technologies used |
+| Disclosure | The rules require disclosing significant third-party technologies, APIs, models and datasets. This goes in the README section "Technologies used". |
+
+**Judging weights, and where we earn each:**
+
+| Criterion | Weight | How we earn it |
+|---|---|---|
+| Technical Implementation | 25% | Deterministic rules engine plus LLM for the gray zone, a valid-time model, tests, and a golden demo check |
+| Innovation & Originality | 20% | Timeline insertion (out-of-order facts), trust-gated disputes, and dependency staleness |
+| Problem Solving & Impact | 20% | Headline number: baseline vs MemoryMesh accuracy on the same questions |
+| User Experience | 15% | Step-through demo, status badges, timeline, and explanations for every answer |
+| Scalability & Feasibility | 10% | The LLM is called only on gray-zone conflicts, slots are indexed, and the move from SQLite to Postgres is simple |
+| Presentation & Demo | 10% | Scripted video and deck |
+
+"An idea without a functional implementation may receive limited consideration", so the working demo comes first.
+
 ## 1. The problem in one paragraph
 
-Standard AI memory (vector store plus retrieval) stores facts and fetches them by similarity. It does not know that "server uses Python 3.10" became wrong when "server moved to Python 3.12" arrived. It returns both, or the wrong one. MemoryMesh decides, for every new piece of information, whether to **replace, modify, coexist with, or reject** an existing memory. It tracks when each fact was true, where it came from, how much to trust it, what it contradicts, and what depends on it.
+Standard AI memory (a vector store plus retrieval) stores facts and fetches them by similarity. It does not know that "server uses Python 3.10" became wrong when "server moved to Python 3.12" arrived, so it returns both, or the wrong one. MemoryMesh decides, for every new piece of information, whether to **replace, modify, coexist with, or reject** an existing memory. It tracks when each fact was true, where it came from, how much to trust it, what it contradicts, and what depends on it.
 
 ## 2. Required outputs (from the brief) and how we cover them
 
 | Required | Our component | File |
 |---|---|---|
-| Memory graph | SQLite tables for facts and links, plus a NetworkX view | `store.py`, `graph.py` |
-| Contradiction engine | Candidate lookup, then LLM decision (REPLACE/MODIFY/COEXIST/REJECT) with rule-based guards | `engine.py` |
-| Temporal reasoning | `valid_from` / `valid_to`, historical status, `as_of(date)` queries | `temporal.py` |
-| Provenance tracker | Source registry with trust scores, per-fact source links | `provenance.py` |
-| Context-aware retrieval | Ranked retrieval on relevance, recency, confidence, context tag | `retrieval.py` |
-| Demo with conflicting information | Scripted dataset of about 20 conflicting facts and a Streamlit UI | `data/demo_facts.json`, `app.py` |
+| Memory graph | SQLite tables for facts, links and dependencies, rendered as a Graphviz DOT graph | `store.py`, `graph.py` |
+| Contradiction engine | Ordered deterministic rules, with the LLM consulted only for gray-zone relations, and rules validating its output | `engine.py` |
+| Temporal reasoning | Valid-time intervals, timeline insertion, and `as_of(date)` queries | `temporal.py` |
+| Provenance tracker | Source registry with trust, many sources per fact, and noisy-OR confidence | `provenance.py` |
+| Context-aware retrieval | Structured query parsing, slot lookup filtered by context and date, and explained answers | `query.py`, `retrieval.py` |
+| Demo with conflicting information | Scripted dataset with expected decisions, a step-through Streamlit UI, and a baseline comparison | `data/`, `app.py`, `baseline/` |
 
-**Stretch goals (only if the core works by hour 7):**
-1. Dependency propagation: when a fact changes, flag dependent facts as possibly stale.
-2. Baseline comparison against a naive memory (side-by-side answers).
+**Core, not stretch.** The demo and video depend on these two:
+- **Dependency propagation**: when a fact is replaced, its dependents get flagged as stale.
+- **Baseline comparison**: naive memory vs MemoryMesh on the same questions. This is the headline number.
 
 ## 3. Scope (what we are NOT building)
 
-- No custom ML training.
-- No auth or multi-user support.
-- No external vector DB. We use SQLite plus simple matching (keyword and optional small embeddings).
-- No production deployment. Local Streamlit app and a demo video.
-
-These go under "Future work" in the README.
+- No custom ML training and no embeddings. Matching uses normalization, an alias dict and `difflib`.
+- No auth, multi-user support, external vector DB or production deployment.
+- No bitemporal "what did the system believe on date X" queries. This is future work, and `observed_at` is stored so it stays possible.
+- No retraction ("we no longer use Slack"). This is future work.
+- No confidence decay over time. This is future work.
 
 ## 4. Architecture
 
 ```
-            +---------------------------+
- raw text ->|  1. Extractor (LLM)       |-> structured fact(s)
-            +-------------+-------------+
-                          |
-            +-------------v-------------+
-            |  2. Candidate finder      |  same subject + attribute (+ fuzzy)
-            +-------------+-------------+
-                          |
-            +-------------v-------------+
-            |  3. Contradiction engine  |  LLM decision + rule guards
-            |  REPLACE/MODIFY/COEXIST/  |
-            |  REJECT                   |
-            +-------------+-------------+
-                          |
-            +-------------v-------------+
-            |  4. Memory store          |  facts, links, provenance, events
-            |  (SQLite + graph view)    |
-            +------+------------+-------+
-                   |            |
-        +----------v--+    +----v-----------------+
-        | 5. Temporal |    | 6. Dependency        |  (stretch)
-        |  reasoning  |    |    propagation       |
-        +----------+--+    +----+-----------------+
-                   |            |
-            +------v------------v------+
-            |  7. Retrieval + answer    |-> "ask" panel with explanation
-            +---------------------------+
-                          |
-                    8. Streamlit UI
+ raw text ─► 1. Extractor (LLM, or a structured form when no key) ─► fact(s)
+                         │
+                         ▼
+             2. Normalizer: subject/attribute aliases, value normalization,
+                attribute cardinality (single | multi)
+                         │
+                         ▼
+             3. Slot lookup: facts with same (subject, attribute, context),
+                plus same (subject, attribute) in other contexts
+                         │
+                         ▼
+             4. Decision rules R1..R7 (deterministic, ordered)
+                └─ gray zone only ─► LLM relation check (validated by rules)
+                         │
+                         ▼
+             5. Apply: timeline insert / close / dispute / corroborate
+                         │                 │
+                         ▼                 ▼
+             6. Store (SQLite)     7. Dependency check ─► stale flags
+                         │
+                         ▼
+             8. Ask: query parser ─► slot lookup (now / as_of / history /
+                stale / disputed) ─► templated answer with provenance
+                         │
+                         ▼
+             9. Streamlit UI  +  baseline comparison
 ```
 
+Design principle for the pitch: **deterministic where it can be, model where it must be.** Every decision records which rule fired and whether the LLM was used.
+
 ## 5. Data model (SQLite)
+
+A **slot** is `(subject, attribute, context)`. A single-valued slot is a timeline with at most one ACTIVE fact. A multi-valued slot can hold several ACTIVE facts. A missing context is stored as `"global"`.
 
 ### `sources`
 | column | type | notes |
 |---|---|---|
 | id | INTEGER PK | |
-| name | TEXT | e.g. "ops-runbook", "slack-message", "user-claim" |
+| name | TEXT UNIQUE | e.g. "ops-runbook", "migration-notice", "slack-random" |
 | kind | TEXT | document / chat / sensor / human |
-| trust | REAL | 0.0 to 1.0, default per kind |
+| trust | REAL | 0.0 to 1.0. The default depends on kind: document 0.9, sensor 0.85, human 0.7, chat 0.4 |
 
 ### `facts`
 | column | type | notes |
 |---|---|---|
 | id | INTEGER PK | |
-| subject | TEXT | normalized entity, e.g. "prod-server-1" |
+| subject | TEXT | normalized, e.g. "prod-server-1" |
 | attribute | TEXT | normalized, e.g. "python_version" |
-| value | TEXT | e.g. "3.12" |
+| context | TEXT | default "global" |
+| value | TEXT | as stated, e.g. "Python 3.12" |
+| value_norm | TEXT | normalized for comparison, e.g. "3.12" |
 | raw_text | TEXT | original sentence |
-| context | TEXT | tag such as "production", "staging", "project-x" |
-| valid_from | TEXT (ISO) | when the fact became true |
-| valid_to | TEXT (ISO, nullable) | NULL means still valid |
-| status | TEXT | ACTIVE / HISTORICAL / REJECTED / DISPUTED / STALE |
-| confidence | REAL | 0.0 to 1.0 |
-| source_id | INTEGER FK | provenance |
-| ingested_at | TEXT (ISO) | when the system learned it |
+| valid_from | TEXT (ISO date) | effective date, or `observed_at` when no date is given |
+| valid_to | TEXT (ISO date), nullable | NULL means open-ended. Intervals are half-open: `[from, to)` |
+| status | TEXT | ACTIVE / HISTORICAL / DISPUTED |
+| confidence | REAL | noisy-OR of the attached sources' trust (§6.5) |
+| stale_reason | TEXT, nullable | non-NULL means flagged by dependency propagation. The status stays as it is. |
+| observed_at | TEXT (ISO date) | the simulated clock: when the system learned the fact |
+
+Index: `(subject, attribute, context, status)`.
+
+### `fact_sources` (provenance; many sources per fact)
+| column | type | notes |
+|---|---|---|
+| fact_id | INTEGER FK | |
+| source_id | INTEGER FK | |
+| observed_at | TEXT | |
+| raw_text | TEXT | the wording this source used |
+| PK | (fact_id, source_id) | the same source repeating itself does not count as corroboration |
 
 ### `links`
 | column | type | notes |
@@ -100,263 +136,302 @@ These go under "Future work" in the README.
 | id | INTEGER PK | |
 | from_fact | INTEGER FK | |
 | to_fact | INTEGER FK | |
-| type | TEXT | SUPERSEDES / CONTRADICTS / REFINES / DEPENDS_ON |
+| type | TEXT | SUPERSEDES / REFINES / CONTRADICTS / PRECEDES |
+
+### `dependencies`
+| column | type | notes |
+|---|---|---|
+| id | INTEGER PK | |
+| fact_id | INTEGER FK | the dependent fact, e.g. "billing-api pinned to py3.10 wheels" |
+| dep_subject, dep_attribute, dep_context | TEXT | the key depended on, **not a fact id**, so the link survives replacement |
+| assumed_value | TEXT | value_norm at the time, e.g. "3.10" |
 
 ### `decisions` (audit log)
 | column | type | notes |
 |---|---|---|
 | id | INTEGER PK | |
-| new_fact_id | INTEGER FK | |
-| existing_fact_id | INTEGER FK (nullable) | |
-| action | TEXT | REPLACE / MODIFY / COEXIST / REJECT |
-| reason | TEXT | LLM explanation |
-| model_confidence | REAL | |
-| created_at | TEXT | |
+| new_fact_id | INTEGER FK, nullable | NULL for a pure corroboration |
+| existing_fact_id | INTEGER FK, nullable | |
+| action | TEXT | ADD / REPLACE / MODIFY / COEXIST / REJECT |
+| outcome | TEXT | the resulting state, e.g. "inserted HISTORICAL", "DISPUTED", "corroborated #4" |
+| rule | TEXT | e.g. "R1-duplicate", "R6-trust-gap" |
+| reason | TEXT | human-readable explanation |
+| used_llm | INTEGER | 0 or 1 |
+| created_at | TEXT | simulated clock |
 
-Key design choice: **facts are never deleted.** Replacement sets `valid_to` and status to HISTORICAL, so the system can answer both "what is true now?" and "what was true in March?".
+Key design choice: **facts are never deleted.** Replacement closes `valid_to` and sets the status to HISTORICAL. That lets the system answer both "what is true now?" and "what was true in January?".
+
+### Attribute registry (`config.py`, not a table)
+```python
+ATTRIBUTES = {
+  "python_version": {"cardinality": "single", "aliases": ["py version", "python", "python_ver"]},
+  "database":       {"cardinality": "single", "aliases": ["db", "db_engine"]},
+  "chat_tools":     {"cardinality": "multi",  "aliases": ["messaging", "chat_tool"]},
+  ...
+}
+```
+Unknown attributes default to `single`. Subjects are slugified (lowercased, with spaces turned into `-`), and there is an alias map for them too.
 
 ## 6. Core algorithms
 
 ### 6.1 Extraction
-Input: free-form sentence plus metadata (source, timestamp, context).
-LLM prompt returns JSON:
+With an LLM, free text becomes JSON as described in §11. With no key, the UI offers a **structured form** (subject, attribute, value, context, date, source). The scripted demo data ships **pre-structured** alongside its raw text, so the demo never depends on live extraction.
 
-```json
-{
-  "facts": [
-    {
-      "subject": "prod-server-1",
-      "attribute": "python_version",
-      "value": "3.12",
-      "context": "production",
-      "effective_date": "2026-03-01",
-      "depends_on": ["service:billing-api"]
-    }
-  ]
-}
-```
+Normalization is deterministic: lowercase, trim, collapse whitespace, apply alias maps, and for version-like values extract `\d+(\.\d+)*` and drop a trailing `.0`.
 
-Normalization rules (keep them deterministic where possible): lowercase, strip whitespace, map known aliases ("py version" to "python_version") using a small alias dict that the LLM extends.
+### 6.2 Slot lookup
+For a new fact N in slot `(s, a, c)`:
+- `same_slot` = facts in `(s, a, c)` with status ACTIVE, HISTORICAL or DISPUTED.
+- `other_ctx` = ACTIVE facts in `(s, a, *)` where the context is not c.
+- Fuzzy attribute matching: if `a` is not in the registry, compare it with `difflib` against the attributes already stored for subject `s`. A ratio of 0.85 or more is treated as the same attribute. A ratio from 0.6 to 0.85 is a gray zone: ask the LLM if it is available, otherwise treat it as a new attribute.
 
-### 6.2 Candidate finder
-For a new fact, fetch existing facts where:
-1. Same subject AND same attribute (exact), or
-2. Same subject AND attribute similarity above a threshold (fuzzy), or
-3. Same context AND value-overlap on key tokens.
+### 6.3 Decision rules (applied in this order)
 
-Only ACTIVE or DISPUTED facts are candidates. Cap at 5 candidates to keep prompts small.
+R1 to R3 end the decision as soon as one matches. R4 only classifies the relation and does not end the decision. R5 to R7 then place the fact, and the first of them that matches wins.
 
-### 6.3 Contradiction engine
-For each (new fact, candidate) pair, ask the LLM for a decision.
+| # | Rule | Condition | Action / outcome |
+|---|---|---|---|
+| R1 | Duplicate | Some fact in `same_slot` has the same `value_norm`, and N's date falls inside its interval (or it is ACTIVE) | **REJECT** (duplicate). Attach the source to the existing fact and recompute confidence. If that fact was DISPUTED, re-check R6 and promote it if it now passes. |
+| R2 | Empty slot | `same_slot` is empty | **ADD**, or **COEXIST** if `other_ctx` is non-empty (different context, so both are true) |
+| R3 | Multi-valued | Attribute cardinality is `multi` | **COEXIST** (insert as ACTIVE) |
+| R4 | Relation | Single-valued slot with a different value. Compare with the fact covering N's date. | If the new tokens are a strict superset of the old tokens: **MODIFY**. Otherwise, if the LLM is available, it chooses REPLACE, MODIFY or COEXIST. Otherwise: **REPLACE**. |
+| R5 | Out-of-order | `N.valid_from < active.valid_from` | **COEXIST (temporal)**. Insert N as HISTORICAL in the gap: `N.valid_to = successor.valid_from`, and truncate the predecessor to `valid_to = N.valid_from`. The ACTIVE fact never changes. Add a PRECEDES link. |
+| R6 | Trust gap | The R4 result would close an ACTIVE fact, and `trust(N) < trust(active) - 0.3`, and N has a single source | **REJECT** from active memory. Store N as DISPUTED and add a CONTRADICTS link. The ACTIVE fact is unchanged. |
+| R7 | Apply | Otherwise | REPLACE: close the old fact (`valid_to = N.valid_from`, HISTORICAL), insert N as ACTIVE, add SUPERSEDES. MODIFY: the same, but `value = merged_value` and the link is REFINES. |
 
-**Decision definitions (put these in the prompt):**
-- **REPLACE:** the new fact makes the old one no longer true (same attribute, newer or more trusted).
-- **MODIFY:** the new fact refines or corrects part of the old one (merge into a new combined fact, old becomes historical).
-- **COEXIST:** both can be true (different context, different scope, or additive like a list of tags).
-- **REJECT:** the new fact should not enter active memory (older than the existing one, lower trust with no corroboration, or duplicate).
-
-**Rule-based guards applied after the LLM answers (these override the model):**
-1. If the new fact's `effective_date` is **older** than the existing fact's `valid_from`, never REPLACE. Choose REJECT, or insert as HISTORICAL with correct validity range.
-2. If the new fact is an exact duplicate (same subject, attribute, value), reject it and boost the existing fact's confidence by a small amount (corroboration).
-3. If the new source's trust is much lower than the existing one's and there is no corroboration, mark the pair DISPUTED instead of replacing.
-4. Different `context` values mean the default is COEXIST.
-
-**Output JSON:**
-```json
-{
-  "action": "REPLACE",
-  "reason": "Same server and attribute; newer migration notice supersedes 3.10.",
-  "confidence": 0.9,
-  "merged_value": null
-}
-```
+Rules for LLM output:
+- Its action must be one of REPLACE, MODIFY or COEXIST. Anything else falls back to REPLACE.
+- R5 and R6 always run after it. The LLM can never overwrite newer facts with older ones, or override a trust gap.
+- On malformed JSON, retry once, then use the rule default and log `used_llm=1, outcome="llm-fallback"`.
 
 ### 6.4 Temporal reasoning
-- REPLACE: set old `valid_to = new.valid_from`, old status = HISTORICAL, add a SUPERSEDES link.
-- `as_of(subject, attribute, date)`: return the fact where `valid_from <= date < valid_to` (or `valid_to IS NULL`).
-- Timeline view per subject and attribute, ordered by `valid_from`.
-- Confidence decay for time-sensitive attributes: `confidence_eff = confidence * decay^(age_in_days / half_life)`. Keep it optional and per attribute type.
+- Intervals are half-open: `[valid_from, valid_to)`. A NULL `valid_to` means "until now".
+- `as_of(s, a, c, date)` returns facts in the slot whose status is not DISPUTED and where `valid_from <= date < coalesce(valid_to, +inf)`.
+- `timeline(s, a, c)` returns all facts in the slot ordered by `valid_from`, including DISPUTED ones, which are marked.
+- A **simulated clock** is used everywhere. Every engine call takes `now`, and every demo record carries `observed_at`. No code reads the wall clock, so behaviour is deterministic.
 
 ### 6.5 Provenance and confidence
-- Each fact carries `source_id` and the source's trust.
-- Effective confidence = `0.5 * source_trust + 0.3 * model_confidence + 0.2 * corroboration_score`.
-- Corroboration score rises with each independent source repeating the same value.
-- Contradicted facts lose confidence in proportion to the strength of the opposing evidence.
+- `confidence = 1 - Π(1 - trust_i)` over the **distinct** sources attached to the fact (noisy-OR).
+- Corroboration therefore always raises confidence and can never exceed 1. It is easy to explain on a slide.
+- A DISPUTED fact that gains independent sources is promoted (R1 re-checks R6) once its confidence passes the ACTIVE fact's.
+- Answers show every source, with its trust and its wording.
 
-### 6.6 Context-aware retrieval
-Score each candidate fact for a query:
+### 6.6 Dependency propagation
+- Each record can declare `depends_on: [{"subject", "attribute", "context"?}]`. The `assumed_value` is captured from the current ACTIVE value at insert time.
+- After R7 **REPLACE** on key K: every dependency on K whose `assumed_value` differs from the new `value_norm` gets its fact's `stale_reason` set to "Depends on K, which changed from X to Y on DATE".
+- MODIFY and R5 out-of-order inserts do **not** propagate, because the current value did not change. DISPUTED facts do not propagate either.
+- UI: stale facts show a warning badge. There is an optional "Confirm still valid" button that clears the flag and updates `assumed_value`.
 
-```
-score = 0.40 * relevance        (keyword / embedding match to query)
-      + 0.25 * confidence_eff
-      + 0.20 * recency
-      + 0.15 * context_match    (query context tag vs fact context)
-```
+### 6.7 Ask: context-aware retrieval
+1. **Parse** the question into `{intent, subject, attribute, context, date}`. The intents are CURRENT, AS_OF, HISTORY, STALE, DISPUTED and SOURCES. The LLM is used when available. The fallback is keyword matching against the known subject and attribute aliases, plus a small date parser for "in January", "on 2026-01-20" and "last year".
+2. **Look up** deterministically:
+   - CURRENT returns the ACTIVE facts.
+   - AS_OF uses `as_of()`.
+   - HISTORY returns the timeline.
+   - STALE and DISPUTED scan the status columns.
+   - If no context is given and several contexts exist, answer for each context with labels: "production: 3.12; staging: 3.11".
+3. **Answer** from a template. For example: "Python 3.12 (valid since 2026-03-01). Source: migration-notice (trust 0.9), corroborated by ops-runbook. Supersedes Python 3.11 (historical)." No LLM is needed to phrase answers.
 
-Return the top-k with explanations such as "Current (valid since 2026-03-01), source: ops-runbook, supersedes Python 3.10 (historical)". Queries can pass `as_of` for a time-travel answer.
+### 6.8 Baseline
+`baseline/naive_memory.py` is an append-only list of raw sentences. It retrieves the top-k sentences by keyword overlap with the question and returns every value found in them. The same ingestion order and the same questions are used for both systems.
 
-### 6.7 Dependency propagation (stretch)
-- Extractor emits `depends_on` references (for example, "billing-api pinned to wheel built for py3.10" depends on `prod-server-1.python_version`).
-- When a fact is REPLACED or MODIFIED, walk `DEPENDS_ON` links to dependents and set their status to STALE with a note: "Depends on X, which changed from 3.10 to 3.12."
-- The UI shows stale facts with a warning badge so users can confirm or update them.
-
-### 6.8 Baseline for comparison (stretch)
-`baseline.py`: naive memory that appends every fact and retrieves the top-k by keyword. Run the same ingestion script and the same questions through both. Output a table:
-
-| Question | Naive memory | MemoryMesh | Correct? |
-|---|---|---|---|
-| What Python does prod-server-1 use? | "3.10 and 3.12" | "3.12 (since Mar 2026)" | Yes |
+**Metric:** each question in `demo_questions.json` has `expected` (values that must appear) and `forbidden` (values that must not appear, e.g. "3.10" for "what does prod run now?"). An answer is correct when it contains everything in `expected` and nothing in `forbidden`. The same scorer is applied to both systems.
 
 ## 7. Project structure
 
 ```
 memorymesh/
 ├── README.md
-├── PLAN.md                  # this file
-├── requirements.txt
-├── .env.example             # LLM_API_KEY, LLM_MODEL
+├── PLAN.md
+├── requirements.txt         # streamlit, httpx, python-dotenv, pytest (nothing else unless needed)
+├── .env.example             # LLM_PROVIDER, LLM_BASE_URL, LLM_API_KEY, LLM_MODEL
 ├── app.py                   # Streamlit UI
 ├── memorymesh/
 │   ├── __init__.py
-│   ├── config.py            # constants, thresholds, weights
-│   ├── llm.py               # single wrapper: call_json(prompt) -> dict
+│   ├── config.py            # thresholds, trust defaults, ATTRIBUTES registry, aliases
+│   ├── llm.py               # call_json(prompt) -> dict; providers: none | replay | openai_compat
 │   ├── models.py            # dataclasses: Fact, Decision, Source
+│   ├── normalize.py         # subject/attribute/value normalization, cardinality
 │   ├── store.py             # SQLite schema and CRUD
-│   ├── extractor.py         # text -> structured facts
-│   ├── engine.py            # candidate finder + contradiction decisions + guards
-│   ├── temporal.py          # as_of, timelines, decay
-│   ├── provenance.py        # source trust, corroboration
-│   ├── retrieval.py         # ranked retrieval + explanations
-│   ├── deps.py              # dependency propagation (stretch)
-│   └── graph.py             # NetworkX/pyvis graph builder for the UI
+│   ├── extractor.py         # text -> structured facts (LLM), plus a passthrough for structured input
+│   ├── engine.py            # slot lookup + rules R1..R7 + LLM gray zone
+│   ├── temporal.py          # as_of, timeline, gap insertion
+│   ├── provenance.py        # sources, noisy-OR confidence, corroboration
+│   ├── deps.py              # dependency capture and stale propagation
+│   ├── query.py             # question -> structured query (LLM or fallback)
+│   ├── retrieval.py         # lookups + templated explained answers
+│   └── graph.py             # DOT string for st.graphviz_chart
 ├── baseline/
 │   └── naive_memory.py
 ├── data/
-│   ├── demo_facts.json      # scripted conflicting inputs
-│   └── demo_questions.json  # questions plus expected answers
+│   ├── demo_facts.json      # ordered records: raw_text, structured fact, source, observed_at, expected decision
+│   ├── demo_questions.json  # question, as_of?, expected[], forbidden[]
+│   └── llm_cache.json       # recorded LLM responses for replay mode (committed)
 ├── tests/
-│   ├── test_engine.py       # conflict cases with expected actions
+│   ├── conftest.py          # FakeLLM, fresh in-memory DB fixture
+│   ├── test_normalize.py
+│   ├── test_store.py
+│   ├── test_engine.py       # one test per rule and per demo conflict type
 │   ├── test_temporal.py
-│   └── test_retrieval.py
+│   ├── test_provenance.py
+│   ├── test_deps.py
+│   ├── test_query.py
+│   ├── test_retrieval.py
+│   └── test_demo_golden.py  # full demo ingest: every decision matches expected; question accuracy
 └── scripts/
-    ├── run_demo.py          # ingest demo data, print decisions
-    └── compare_baseline.py
+    ├── run_demo.py          # ingest demo data and print decisions (--check exits non-zero on mismatch)
+    └── compare_baseline.py  # prints the side-by-side table and the accuracy numbers
 ```
 
-Keep `llm.py` provider-agnostic, so swapping the API (or using a local model) touches one file.
+### LLM provider (no API key yet)
+`llm.py` has one interface, `call_json(prompt) -> dict`, with three providers:
+- `none`: the default. Rule fallbacks everywhere, and the structured-form ingest. **The whole demo and every test runs in this mode.**
+- `replay`: serves responses from `data/llm_cache.json` keyed by prompt hash. It records new responses when a real provider is configured.
+- `openai_compat`: plain `httpx` POST to `{LLM_BASE_URL}/chat/completions`. This one code path covers Google Gemini (free key from AI Studio, via its OpenAI-compatible endpoint), Groq (free tier) and local Ollama. Check the endpoint during setup.
+
+Temperature 0. JSON mode where supported. Validate the result and retry once.
 
 ## 8. Demo dataset design
 
-Build this **first**. Everything else is tested against it. About 20 facts across 3 or 4 subjects, with these conflict types:
+Build this **first**, with Opus. Everything else is tested against it. It has about 20 ordered records across 4 subjects. Each record carries `observed_at`, a source, a structured fact, `depends_on` where relevant, and `expected: {action, rule, resulting_status}`.
 
-| Type | Example | Expected action |
+| Type | Example | Expected |
 |---|---|---|
-| Plain supersession | "prod-server-1 uses Python 3.10" then "prod-server-1 moved to Python 3.12" | REPLACE (3.10 becomes historical) |
-| Out-of-order arrival | Old fact arrives after the new one ("In Jan the server used 3.10") | REJECT / insert as HISTORICAL |
-| Duplicate | Same fact from a second source | REJECT plus corroboration boost |
-| Different context | "staging uses Python 3.11" vs production 3.12 | COEXIST |
-| Refinement | "DB is Postgres" then "DB is Postgres 15.4 with pgvector" | MODIFY |
-| Low-trust contradiction | Random chat message says "server is on 3.8" | DISPUTED / REJECT |
-| Dependency | "billing-api pinned to py3.10 wheels" depends on server Python | Becomes STALE after the 3.12 change |
-| Additive | "Team uses Slack" then "Team also uses Discord" | COEXIST |
+| Initial | Nov 2025: runbook says "prod-server-1 runs Python 3.10" | ADD |
+| Plain supersession | 2026-03-01: migration notice says "prod-server-1 moved to Python 3.12" | REPLACE (R7). 3.10 becomes HISTORICAL. |
+| Dependency | Nov 2025: "billing-api is pinned to wheels built for py3.10" depends on `prod-server-1.python_version` | Becomes stale after the 3.12 replace |
+| Duplicate | 2026-03-05: ops-runbook confirms prod-server-1 is on Python 3.12 | REJECT (R1), confidence rises |
+| Different context | "staging-server runs Python 3.11" vs production 3.12 | COEXIST (R2) |
+| Out-of-order | Observed 2026-04: "From mid-January until the migration, prod ran 3.11 as a trial" (effective 2026-01-15) | COEXIST temporal (R5), inserted HISTORICAL in the gap, 3.10 truncated |
+| Refinement | "DB is Postgres" then "DB is Postgres 15.4 with pgvector" | MODIFY (R4 superset) |
+| Low-trust contradiction | A chat message says "prod is on Python 3.8" | REJECT (R6), DISPUTED |
+| Additive | "Team uses Slack" then "Team also uses Discord" | COEXIST (R3) |
 
-`demo_questions.json` holds 8 to 10 questions with expected answers, such as "What Python version does prod run now?", "What did prod run in January?", "What facts might be outdated?".
+`demo_questions.json` holds 10 questions with `expected` and `forbidden` values. Examples: "What Python does prod run now?", "What did prod run on 2026-01-20?", "What did prod run in December 2025?", "What facts might be outdated?", "Is anything disputed?", "What Python does staging run?", "What database do we use?", "What chat tools does the team use?".
 
-## 9. UI plan (Streamlit, single page with tabs)
+## 9. UI plan (Streamlit, single page)
 
-1. **Ingest:** a text box plus source and context selectors. After submit it shows the extracted fact and the engine's decision with its reason.
-2. **Memory timeline:** for a chosen subject and attribute, a vertical timeline of values with validity ranges. Historical entries are greyed out.
-3. **Graph view:** nodes are facts and edges are SUPERSEDES / CONTRADICTS / DEPENDS_ON, built with pyvis. STALE nodes are highlighted.
-4. **Ask:** a question box with an optional "as of" date. It returns the answer, supporting facts, confidence and an explanation.
-5. **Decision log:** a table of every decision made (action, reason, confidence).
-6. **Compare (stretch):** naive memory vs MemoryMesh answers side by side.
-7. **Demo button:** a one-click "Load demo scenario" that ingests the scripted dataset step by step.
+**Sidebar:**
+- LLM mode indicator (none / replay / live)
+- **Reset DB**
+- **Demo step-through**: "Next step" ingests one scripted record and shows its decision. This is what the video uses.
+- "Load all"
 
-## 10. One-day schedule (about 12 working hours)
+**Tabs:**
+1. **Ingest**: a free-text box when the LLM is live, and the structured form always. The result card shows the action badge, rule, reason and the facts affected.
+2. **Timeline**: pick a subject, attribute and context, and see a vertical timeline of values with intervals. Historical entries are greyed out, disputed ones are red, and stale ones get a warning badge.
+3. **Ask**: a question box with an optional "as of" date. It shows the answer, supporting facts, sources with trust, confidence, and the explanation.
+4. **Graph**: `st.graphviz_chart` of facts and links (SUPERSEDES, REFINES, CONTRADICTS, PRECEDES, DEPENDS_ON). This is the first thing to cut if time runs short.
+5. **Decision log**: a table of every decision with action, rule, reason and whether the LLM was used.
+6. **Compare**: the baseline vs MemoryMesh table for the demo questions, with the accuracy metric at the top.
 
-| Hours | Task | Done when |
-|---|---|---|
-| 0:00 to 0:45 | Setup: folder, venv, requirements, `.env`, `llm.py` wrapper test | One JSON call to the LLM works |
-| 0:45 to 1:45 | `demo_facts.json` and `demo_questions.json` (write these before the code) | 20 facts and 8 or more questions with expected answers |
-| 1:45 to 2:45 | `store.py` with schema and CRUD | Insert, fetch and update facts and links |
-| 2:45 to 4:15 | `extractor.py` and the candidate finder | Free text becomes normalized facts, and candidates are found |
-| 4:15 to 6:15 | `engine.py` with decisions and guards, plus `test_engine.py` | All demo conflict types give the expected action |
-| **Checkpoint at 6:15** | End-to-end CLI run: ingest, decide, store, query | Ugly but working |
-| 6:15 to 7:15 | `temporal.py` and `provenance.py` | `as_of` queries and confidence work |
-| 7:15 to 8:15 | `retrieval.py` with explanations | Demo questions answered correctly |
-| 8:15 to 10:15 | `app.py` with timeline, graph, ask, log and demo button | Clickable demo |
-| 10:15 to 11:00 | Stretch: dependency propagation and baseline comparison (skip if behind) | STALE flags and compare table |
-| **Feature freeze at 11:00** | | |
-| 11:00 to 12:00 | README, demo script, 2-minute recording, final submission check | Submitted |
+Streamlit notes:
+- Open the DB connection with `st.cache_resource` and `check_same_thread=False`.
+- Keep all state in SQLite plus `st.session_state["demo_step"]`.
 
-**Rules:**
-- Write the demo data before the code.
-- Get a working end-to-end version by the 6:15 checkpoint, then improve it.
-- No new features after the freeze.
-- If behind at the checkpoint, drop the stretch goals and the decay logic first.
+## 10. Schedule (about 12 working hours, relative to start)
 
-## 11. LLM prompts (drafts)
+Every row follows the loop: **plan, then build, then test (written alongside the code), then verify (run the tests and the golden check), then commit.** A row is not done until its tests pass.
+
+| Hours | Task | Model | Done when |
+|---|---|---|---|
+| 0:00 to 0:30 | Setup: venv, requirements, `config.py`, `llm.py` (none/replay/openai_compat), pytest + FakeLLM | Sonnet | `pytest` runs, `llm.call_json` works in none and fake modes |
+| 0:30 to 1:30 | `demo_facts.json` and `demo_questions.json`, with expected decisions | **Opus** | About 20 records and 10 questions, consistent dates, every rule exercised |
+| 1:30 to 2:15 | `normalize.py` and `store.py` with tests | Sonnet | CRUD, slot queries, normalization tests green |
+| 2:15 to 4:15 | `engine.py` (R1 to R7) and `temporal.py` with tests | **Opus** | One passing test per rule, `as_of` and gap insertion correct |
+| 4:15 to 5:00 | `provenance.py` and `deps.py` with tests | Sonnet | Noisy-OR, promotion and stale propagation tests green |
+| 5:00 to 5:45 | `extractor.py` and `query.py` (LLM and fallback) with tests | Sonnet | The fallback parser handles every demo question |
+| **5:45 checkpoint** | `scripts/run_demo.py --check` | | Every demo decision matches expected. Ugly but working. |
+| 5:45 to 6:45 | `retrieval.py`, baseline, `compare_baseline.py`, `test_demo_golden.py` | Sonnet | Accuracy numbers printed. MemoryMesh scores 9 or 10 out of 10. |
+| 6:45 to 8:45 | `app.py`: all tabs, step-through, badges | Sonnet | Clickable demo, checked by running it |
+| 8:45 to 9:15 | Buffer: bug fixes only | | |
+| **9:15 feature freeze** | | | |
+| 9:15 to 9:45 | Review pass over rules, tests and the checklist | **Opus** | No open correctness issues |
+| 9:45 to 10:45 | README (architecture, setup, screenshots, technologies used, future work) and deck (follow the format page) | Sonnet | README done, deck uploaded to Drive, link set to "anyone with link" |
+| 10:45 to 12:00 | Record the video (3 minutes or less, one retake allowed), make the repo public, test all links in incognito, submit the form | | Submitted |
+
+**Cut list, in this order, if behind at the checkpoint:**
+1. Graph tab
+2. "Confirm still valid" button
+3. DISPUTED promotion
+4. Live free-text extraction (keep the structured form)
+5. UI polish
+
+**Never cut:** the rules engine, temporal reasoning, the stale flags or the baseline comparison.
+
+## 11. LLM prompts (used only when a provider is configured)
 
 ### Extraction prompt
 ```
 You extract structured facts from text. Return ONLY JSON:
 {"facts":[{"subject":str,"attribute":str,"value":str,"context":str|null,
-"effective_date":"YYYY-MM-DD"|null,"depends_on":[str]}]}
-Rules: use short snake_case attributes; keep values minimal; if the text
-states a date or "since/as of/moved to", set effective_date; one fact per claim.
+"effective_date":"YYYY-MM-DD"|null,
+"depends_on":[{"subject":str,"attribute":str}]}]}
+Rules: short snake_case attributes; prefer these known attributes: {known_attributes};
+known subjects: {known_subjects}; keep values minimal; if the text states a date
+or "since/as of/moved to/until", set effective_date relative to {observed_at};
+one fact per claim.
 Text: {text}
-Reference date (today): {today}
 ```
 
-### Decision prompt
+### Relation prompt (only in the R4 gray zone)
 ```
-You maintain a long-term memory. Decide how a NEW fact relates to an EXISTING fact.
-Actions:
-- REPLACE: new fact makes existing one no longer true
-- MODIFY: new fact refines/corrects existing one (give merged_value)
-- COEXIST: both can be true (different context/scope or additive)
-- REJECT: new fact should not enter active memory (older, duplicate, unreliable)
-Consider dates, source trust and context. Return ONLY JSON:
-{"action": str, "reason": str, "confidence": 0-1, "merged_value": str|null}
-
-EXISTING: {existing_json}
-NEW: {new_json}
+Both facts describe the same subject and attribute. Is the NEW value a
+REPLACE (old no longer true), MODIFY (refines/corrects old; give merged_value),
+or COEXIST (both true at once)? Dates and trust are handled elsewhere; judge
+only the meaning of the values. Return ONLY JSON:
+{"action":"REPLACE"|"MODIFY"|"COEXIST","reason":str,"merged_value":str|null}
+OLD: {old_value}   NEW: {new_value}   ATTRIBUTE: {attribute}
 ```
 
-Use low temperature (0 to 0.2). Validate the JSON and retry once on parse failure.
+### Query prompt
+```
+Parse the question into JSON:
+{"intent":"CURRENT"|"AS_OF"|"HISTORY"|"STALE"|"DISPUTED"|"SOURCES",
+ "subject":str|null,"attribute":str|null,"context":str|null,"date":"YYYY-MM-DD"|null}
+Known subjects: {known_subjects}. Known attributes: {known_attributes}. Today: {now}.
+Question: {question}
+```
 
 ## 12. Testing and evaluation
 
-- **Unit tests:** one test per conflict type in section 8. They should assert the final action and the resulting fact statuses.
-- **Question accuracy:** run `demo_questions.json` through retrieval and report accuracy (target: 8 of 10 or better).
-- **Baseline comparison:** same data and questions through the naive store, with the accuracy gap as the headline number.
-- **Failure cases to handle on purpose:** malformed LLM JSON (retry, then fall back to COEXIST with a low confidence flag), unknown attribute names, facts with no date (use ingestion time).
+- **Side by side:** each module's tests are written in the same step as the module (§10). All tests run with `LLM_PROVIDER=none` or with FakeLLM, so they are deterministic and offline.
+- **Unit tests:** one test per rule R1 to R7. Each asserts the action, the rule and the resulting statuses and intervals of every affected fact.
+- **Golden test:** `test_demo_golden.py` ingests the full demo. It asserts every decision matches `expected`, and that MemoryMesh scores at least 9 of 10 on the questions while the baseline scores lower.
+- **Failure cases handled on purpose:** malformed LLM JSON (retry, then rule default), unknown attributes (fuzzy match or new attribute), facts with no date (use `observed_at`), questions that fail to parse ("I couldn't tell which subject; known subjects are ...").
 
 ## 13. Risks and mitigations
 
 | Risk | Mitigation |
 |---|---|
-| LLM gives inconsistent decisions | Rule-based guards override it, and tests lock behavior |
-| Attribute names don't match ("py version" vs "python_version") | Alias dict plus LLM-assisted normalization at extraction time |
-| API rate limits or cost | Cache LLM responses by prompt hash and keep prompts short |
-| UI eats too much time | Use Streamlit built-ins, keep the graph view simple, and skip styling |
-| Running out of time | The 6:15 checkpoint, a strict feature freeze, and the pre-planned cut list |
+| No API key, or rate limits | The `none` mode runs the full demo. `replay` serves recorded responses. A free Gemini or Groq key is optional. |
+| LLM gives inconsistent decisions | The LLM only judges value meaning in the gray zone. The rules own dates, trust and duplicates, and tests lock behaviour. |
+| Attribute names don't match | Alias registry plus `difflib`, with the LLM only in the 0.6 to 0.85 band |
+| UI eats too much time | Streamlit built-ins and Graphviz (no pyvis). The graph tab is cut first. |
+| Running out of time | The 5:45 checkpoint, a strict freeze at 9:15 and the cut list |
+| Deadline ambiguity | Confirm with the organisers. Keep the repo pushed after every green step so something is always submittable. |
 
 ## 14. Submission checklist
 
-- [ ] README with a problem summary, architecture diagram, setup and run steps
+- [ ] Confirm the deadline and time with the organisers, and that the form is still open
+- [ ] README: problem, architecture diagram, rules table, setup and run steps, screenshots, "Technologies used" disclosure, built vs future work
 - [ ] `requirements.txt` and `.env.example` (no real keys committed)
-- [ ] Demo dataset and the "Load demo scenario" button working
-- [ ] 2-minute video covering: the problem, the Python 3.10 to 3.12 example, an out-of-order fact, a stale dependency, and the baseline comparison
-- [ ] Screenshots of the timeline and graph in the README
-- [ ] Clear list of what was built vs future work
-- [ ] Check the Official Rules page for the submission format and deadline (not shown on the track page)
+- [ ] `pytest` green, and `scripts/run_demo.py --check` green
+- [ ] The demo step-through works from a fresh clone (`pip install -r requirements.txt && streamlit run app.py`)
+- [ ] Deck in the required format, uploaded to Drive, link set to "anyone with link can view"
+- [ ] Video of 5 minutes or less (target 3), uploaded, link viewable
+- [ ] Repo made public, all links checked in an incognito window
+- [ ] Form submitted with the Registration ID and Project ID
 
-## 15. Demo storyline (for the video, about 2 minutes)
+## 15. Demo storyline (video, about 3 minutes)
 
-1. **Problem (15s):** show a naive memory returning "Python 3.10 and 3.12" for the same server.
-2. **Ingest (30s):** feed the Python 3.12 migration notice and show the REPLACE decision and its reason. 3.10 turns historical.
-3. **Time travel (20s):** ask "What did prod run in January?" and then "What does it run now?"
-4. **Conflicts (30s):** a duplicate from a second source (confidence rises), a low-trust contradicting message (disputed), and an out-of-order fact (inserted as history).
-5. **Dependencies (15s):** the billing-api fact turns STALE with a warning.
-6. **Result (10s):** the baseline comparison table. Close on the accuracy gap.
+1. **Problem (20s):** the naive memory answers "what Python does prod run?" with "3.10 and 3.12".
+2. **Supersession (30s):** step through the 3.12 migration notice and show the REPLACE badge, rule R7 and its reason. 3.10 turns historical in the timeline.
+3. **Dependency (20s):** billing-api is now flagged as stale, with its reason.
+4. **Time travel (30s):** the out-of-order "3.11 trial in January" record is inserted into the gap. Then ask "What did prod run on 2026-01-20?" (3.11), "in December 2025?" (3.10), and "now?" (3.12).
+5. **Conflicts (40s):**
+   - A duplicate from a second source: REJECT, and confidence goes from 0.9 to 0.99.
+   - A low-trust chat message saying 3.8: disputed, and the active fact stays.
+   - Staging 3.11: coexists by context.
+   - Postgres becomes Postgres 15.4: MODIFY.
+6. **Result (20s):** the compare tab, baseline x/10 vs MemoryMesh y/10, plus the decision log showing how few calls needed the LLM.
