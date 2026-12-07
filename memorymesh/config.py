@@ -14,6 +14,11 @@ TRUST_GAP = 0.3
 ATTR_SAME_RATIO = 0.85   # at or above: same attribute
 ATTR_GRAY_RATIO = 0.60   # between gray and same: ask the LLM if available, else new attribute
 
+# Words that name a context in free text, mapped to the stored context (extractor and query parser).
+CONTEXT_ALIASES = {"production": "production", "prod": "production", "staging": "staging",
+                   "stage": "staging", "development": "development", "dev": "development",
+                   "test": "test", "qa": "qa"}
+
 # Slot defaults.
 GLOBAL_CONTEXT = "global"
 DEFAULT_CARDINALITY = "single"

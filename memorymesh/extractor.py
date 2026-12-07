@@ -96,11 +96,9 @@ def from_structured(subject, attribute, value, source, *, context=None, date=Non
 _NUM = r"\d+(?:\.\d+)*"
 _MONTHS = {"january", "february", "march", "april", "may", "june", "july", "august",
            "september", "october", "november", "december"}
-_NOT_SUBJECT_PREFIX = {"mid", "re", "non", "pre", "post", "e", "co", "up", "down", "end", "as"}
-_CONTEXTS = {"production": "production", "prod": "production", "staging": "staging",
-             "stage": "staging", "development": "development", "dev": "development",
-             "test": "test", "qa": "qa"}
-_CONTEXT_RE = re.compile(r"(?<![\w-])(" + "|".join(sorted(_CONTEXTS, key=len, reverse=True)) + r")(?![\w-])", re.I)
+_NOT_SUBJECT_PREFIX = {"mid", "re", "non", "pre", "post", "e", "co", "up", "down", "end", "as",
+                       "out", "well", "long", "real", "self", "so"}
+_CONTEXT_RE = re.compile(r"(?<![\w-])(" + "|".join(sorted(config.CONTEXT_ALIASES, key=len, reverse=True)) + r")(?![\w-])", re.I)
 _SUBJECT_RE = re.compile(r"(?<![\w-])[a-z][a-z0-9]*(?:-[a-z0-9]+)+(?![\w-])", re.I)
 _TEAM_RE = re.compile(r"\b(?:we|our|us|the team|team)\b", re.I)
 _ISO_RE = re.compile(r"(?<![\d-])\d{4}-\d{2}-\d{2}(?![\d-])")
@@ -130,7 +128,9 @@ def _sentences(text: str) -> list[str]:
     return [p.strip() for p in parts if p.strip()]
 
 
-def _subject(sentence: str, known: list[str], attribute: str) -> str | None:
+def find_subject(sentence: str, known, attribute: str | None = None) -> str | None:
+    """The first known subject named in the sentence; else a hyphenated identifier such as
+    "billing-api"; else "team" for chat tools stated about 'we'. None if nothing is named."""
     best: tuple[int, str] | None = None
     for name in known:
         pat = r"(?<![\w-])" + r"[-\s_]+".join(re.escape(p) for p in re.split(r"[-\s_]+", name.strip())) + r"(?![\w-])"
@@ -187,11 +187,11 @@ def extract_rules(text: str, source: str, *, now: str, known_subjects=()) -> Ext
                 continue
             if attribute == "database" and not _DB_ATTR_GUARD.search(sentence):
                 continue
-            subject = _subject(sentence, known, attribute)
+            subject = find_subject(sentence, known, attribute)
             if subject is None:
                 continue
             ctx_m = _CONTEXT_RE.search(sentence)
-            context = _CONTEXTS[ctx_m.group(1).lower()] if ctx_m else None
+            context = config.CONTEXT_ALIASES[ctx_m.group(1).lower()] if ctx_m else None
             when = _date(sentence, now)
             for m in (hits if take_all else hits[:1]):
                 taken.append(m.span())
