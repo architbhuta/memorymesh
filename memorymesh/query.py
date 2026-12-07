@@ -137,8 +137,11 @@ def parse_when(text: str, now: str) -> When:
     for kind, rx in _WHEN_PATTERNS:
         for m in rx.finditer(text):
             # rank by where the date itself starts, so "on March 1, 2026" is the day, not "on March"
+            # and measure length from there too: a leading "on"/"in" must not make "on March"
+            # outrank "March 1"
             first = next((name for name in rx.groupindex if m.start(name) >= 0), None)
-            hits.append((m.start(first) if first else m.start(), -(m.end() - m.start()), kind, m))
+            start = m.start(first) if first else m.start()
+            hits.append((start, -(m.end() - start), kind, m))
     invalid = None
     for _, _, kind, m in sorted(hits, key=lambda h: h[:2]):
         try:

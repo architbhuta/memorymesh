@@ -95,6 +95,10 @@ def test_intents_constant():
     ("on March 1, 2026", "2026-03-01", None),
     ("on March 1st 2026", "2026-03-01", None),
     ("on 1 March 2026", "2026-03-01", None),
+    ("on March 1", "2026-03-01", None),                     # a day, not the month: the
+    ("on January 20th?", "2026-01-20", None),               # preposition must not tip the tie
+    ("on Jan 5", "2026-01-05", None),
+    ("on 20 January 2026", "2026-01-20", None),
     ("last year", None, ("2025-01-01", "2026-01-01")),
     ("this year", None, ("2026-01-01", "2027-01-01")),
     ("last month", None, ("2026-04-01", "2026-05-01")),
@@ -373,3 +377,11 @@ def test_empty_question_is_a_problem_not_a_crash():
 def test_parsed_query_dict_uses_lists_for_range():
     assert ParsedQuery("AS_OF", "s", "a", None, None, ("2026-01-01", "2026-02-01")).as_dict()["range"] == \
         ["2026-01-01", "2026-02-01"]
+
+
+def test_day_without_year_answers_for_that_day_not_the_month(demo_facts):
+    from memorymesh import demo
+    from memorymesh.retrieval import ask
+    store = demo.run(demo_facts).store
+    a = ask(store, "What Python version did prod-server-1 run on January 5?", now=NOW)
+    assert (a.query.date, a.answer) == ("2026-01-05", "Python 3.10")
