@@ -143,6 +143,9 @@ def test_r1_active_value_dated_before_its_start_is_still_a_duplicate(eng, store)
     out = eng.ingest(claim("3.12", source="eng-wiki", date="2026-02-20"), "2026-03-04")
     assert (out.rule, out.refs) == ("R1-duplicate", {"corroborates": new})
     assert len(store.all_facts()) == 2
+    # the reason must not claim the fact already covered 2026-02-20: it starts 2026-03-01
+    assert "for 2026-02-20" not in out.reason
+    assert "since 2026-03-01" in out.reason and "2026-02-20" in out.reason
 
 
 def test_old_value_after_its_interval_is_a_rollback_not_a_duplicate(eng, store, hooks):

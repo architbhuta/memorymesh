@@ -368,7 +368,12 @@ class Engine:
         refs, stale = {"corroborates": fact.id}, []
         if added:
             outcome = f"corroborated #{fact.id} (confidence {_fmt(before)} -> {_fmt(after)})"
-            reason = f"#{fact.id} already says '{fact.value}' for {n.valid_from}; {n.source_name} confirms it."
+            if temporal.covers(fact, n.valid_from):
+                reason = f"#{fact.id} already says '{fact.value}' for {n.valid_from}; {n.source_name} confirms it."
+            else:   # the ACTIVE fact, dated after N: the value is confirmed, the start is not moved
+                reason = (f"#{fact.id} already says '{fact.value}' (since {fact.valid_from}); "
+                          f"{n.source_name} confirms the value. Its earlier date {n.valid_from} "
+                          f"does not move the start.")
         else:
             outcome = f"corroborated #{fact.id} (same source; confidence unchanged)"
             reason = (f"#{fact.id} already says '{fact.value}'; {n.source_name} is already a source, "
