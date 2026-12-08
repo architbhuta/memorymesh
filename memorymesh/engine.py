@@ -223,12 +223,13 @@ class Engine:
             raise RuntimeError(f"slot {n.slot} timeline is inconsistent at {n.valid_from}")
         active = pred
 
-        if action == "COEXIST":     # only the LLM can say this for a single-valued slot
-            return self._add_active(n, "COEXIST", rule, why)
-
-        # R6 trust gap: a single weak source does not close a trusted fact.
+        # R6 trust gap: a single weak source does not close a trusted fact, nor sit beside it
+        # in active memory because the LLM judged COEXIST.
         if n.trust < active.confidence - config.TRUST_GAP - EPS:
             return self._dispute(n, active)
+
+        if action == "COEXIST":     # only the LLM can say this for a single-valued slot
+            return self._add_active(n, "COEXIST", rule, why)
 
         # R7 apply.
         return self._close_and_insert(n, active, action, rule, merged or n.value, why)

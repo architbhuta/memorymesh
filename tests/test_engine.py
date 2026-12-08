@@ -349,6 +349,16 @@ def test_llm_coexist_in_single_slot(store, fake_llm, hooks):
     assert store.decisions()[-1].used_llm is True
 
 
+
+def test_llm_coexist_cannot_get_past_the_trust_gap(store, fake_llm, hooks):
+    # "the LLM can never override a trust gap": COEXIST would put a 0.4 claim in active memory
+    fake_llm.when("NEW: Python 3.8", {"action": "COEXIST", "reason": "both"})
+    eng = llm_eng(store, fake_llm, hooks)
+    a = eng.ingest(claim("Python 3.10"), "2025-11-01")
+    out = eng.ingest(claim("Python 3.8", source="slack-random"), "2025-12-01")
+    assert (out.action, out.rule, out.new_status, out.used_llm) == ("REJECT", "R6-trust-gap", "DISPUTED", True)
+    assert [f.id for f in store.slot_facts(*PY, ["ACTIVE"])] == [a.new_fact_id]
+
 def test_llm_modify_uses_merged_value(store, fake_llm, hooks):
     fake_llm.when("NEW: PG", {"action": "MODIFY", "reason": "abbrev", "merged_value": "PostgreSQL 15"})
     eng = llm_eng(store, fake_llm, hooks)

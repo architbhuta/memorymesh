@@ -201,7 +201,7 @@ R1 to R3 end the decision as soon as one matches. R4 only classifies the relatio
 | R3 | Multi-valued | Attribute cardinality is `multi` | **COEXIST** (insert as ACTIVE) |
 | R4 | Relation | Single-valued slot with a different value. Compare with the fact covering N's date. | If the new tokens are a strict superset of the old tokens: **MODIFY**. Otherwise, if the LLM is available, it chooses REPLACE, MODIFY or COEXIST. Otherwise: **REPLACE**. |
 | R5 | Out-of-order | `N.valid_from < active.valid_from` | **COEXIST (temporal)**. Insert N as HISTORICAL in the gap: `N.valid_to = successor.valid_from`, and truncate the predecessor to `valid_to = N.valid_from`. The ACTIVE fact never changes. Add a PRECEDES link. |
-| R6 | Trust gap | The R4 result would close an ACTIVE fact, and `trust(N) < confidence(active) - 0.3`, and N has a single source | **REJECT** from active memory. Store N as DISPUTED and add a CONTRADICTS link. The ACTIVE fact is unchanged. |
+| R6 | Trust gap | The R4 result would close an ACTIVE fact (or, for an LLM COEXIST, sit beside it), and `trust(N) < confidence(active) - 0.3`, and N has a single source | **REJECT** from active memory. Store N as DISPUTED and add a CONTRADICTS link. The ACTIVE fact is unchanged. |
 | R7 | Apply | Otherwise | REPLACE: close the old fact (`valid_to = N.valid_from`, HISTORICAL), insert N as ACTIVE, add SUPERSEDES. MODIFY: the same, but `value = merged_value` and the link is REFINES. |
 
 **Rule labels** are stored in `decisions.rule` and used by the golden test:
