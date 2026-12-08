@@ -260,6 +260,43 @@ def test_r6_boundary_exact_gap_is_not_disputed(eng, store):
     assert out.rule == "R7-replace"
 
 
+
+def test_r6_just_below_the_line_is_disputed(eng, store):
+    store.add_source("doc-59", "document", 0.59)
+    eng.ingest(claim("Python 3.10"), "2025-11-01")
+    out = eng.ingest(claim("Python 3.11", source="doc-59"), "2025-12-01")   # 0.59 < 0.9 - 0.3
+    assert (out.rule, out.new_status) == ("R6-trust-gap", "DISPUTED")
+
+
+def test_r7_closes_the_old_fact_at_the_effective_date_not_when_it_was_learned(eng, store):
+    a = eng.ingest(claim("Python 3.10"), "2025-11-01").new_fact_id
+    out = eng.ingest(claim("Python 3.12", source="migration-notice", date="2026-02-01"), "2026-03-01")
+    assert out.rule == "R7-replace"
+    assert get(store, a).valid_to == "2026-02-01" == get(store, out.new_fact_id).valid_from
+
+
+def test_r1_prefers_the_fact_covering_the_date_over_the_active_one(eng, store):
+    # 3.10 -> 3.12 -> 3.10 again: a 3.10 claim dated in the first period corroborates the first fact
+    first = eng.ingest(claim("Python 3.10"), "2025-11-01").new_fact_id
+    eng.ingest(claim("Python 3.12", source="migration-notice", date="2026-03-01"), "2026-03-01")
+    again = eng.ingest(claim("Python 3.10", source="migration-notice", date="2026-04-01"), "2026-04-01").new_fact_id
+    out = eng.ingest(claim("3.10", source="monitoring-agent", date="2025-12-01"), "2026-04-12")
+    assert out.refs == {"corroborates": first}
+    out = eng.ingest(claim("3.10", source="eng-wiki"), "2026-04-13")          # no date: now
+    assert out.refs == {"corroborates": again}
+
+
+def test_r1_prefers_an_undisputed_fact_over_a_disputed_one(eng, store):
+    eng.ingest(claim("Python 3.10"), "2026-01-01")
+    eng.ingest(claim("Python 3.10", source="migration-notice"), "2026-01-02")          # 0.99
+    disputed = eng.ingest(claim("3.8", source="slack-random"), "2026-02-01").new_fact_id
+    eng.ingest(claim("3.12", source="migration-notice", date="2026-03-01"), "2026-03-01")
+    hist = eng.ingest(claim("3.8", source="eng-wiki", date="2026-01-15"), "2026-04-01")
+    assert hist.rule == "R5-out-of-order"                                   # 3.8 [01-15, 03-01)
+    out = eng.ingest(claim("3.8", source="monitoring-agent", date="2026-02-15"), "2026-04-02")
+    assert out.refs == {"corroborates": hist.new_fact_id}
+    assert get(store, disputed).status == "DISPUTED"
+
 def test_r6_uses_corroborated_confidence(eng, store):
     eng.ingest(claim("Python 3.10", source="team-lead"), "2025-11-01")   # 0.7: 0.4 is not < 0.4
     out = eng.ingest(claim("3.11", source="slack-random"), "2025-11-02")
