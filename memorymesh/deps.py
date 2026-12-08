@@ -20,6 +20,8 @@ Decisions worth knowing:
 * "changed from X" is X as the dependent assumed it, not the previous value of the slot, so a
   second change (3.10 -> 3.12 -> 3.13) reads "from 3.10 to 3.13".
 * "on DATE" is the date the new value took effect (`new.valid_from`), not when it was learned.
+* A change back to the assumed value clears that slot's segment of the warning (and the flag,
+  if it was the only one).
 * The caller decides when to propagate: the engine only calls it for REPLACE and for a promoted
   dispute, never for MODIFY, out-of-order inserts or DISPUTED facts.
 """
@@ -65,18 +67,31 @@ def _with_segment(reason: str | None, prefix: str, segment: str) -> str:
     return _SEP.join(parts + [segment])
 
 
+def _without_segment(reason: str | None, prefix: str) -> str | None:
+    parts = [p for p in (reason or "").split(_SEP) if p and not p.startswith(prefix)]
+    return _SEP.join(parts) or None
+
+
 def propagate(store: Store, old: Fact, new: Fact, now: str) -> list[int]:
     """`new` became the current value of its slot (`old` is the fact it replaced). Flag every
-    ACTIVE dependent whose assumed value differs from `new.value_norm`. Returns their ids."""
+    ACTIVE dependent whose assumed value differs from `new.value_norm`. Returns their ids.
+
+    A dependent whose assumed value is current again (3.10 -> 3.12 -> 3.10) loses the warning
+    about this slot: what it relied on holds once more."""
     temporal.check_date(now)
     flagged: set[int] = set()
     for dep in store.dependents_of(*new.slot):
-        if dep.assumed_value in (UNKNOWN, new.value_norm):
+        if dep.assumed_value == UNKNOWN:
             continue
         dependent = store.get_fact(dep.fact_id)
         if dependent is None or dependent.status != "ACTIVE":
             continue
         prefix = f"Depends on {dep.dep_subject}.{dep.dep_attribute} ({dep.dep_context}), which changed from "
+        if dep.assumed_value == new.value_norm:
+            cleared = _without_segment(dependent.stale_reason, prefix)
+            if cleared != dependent.stale_reason:
+                store.update_fact(dep.fact_id, stale_reason=cleared)
+            continue
         reason = _with_segment(dependent.stale_reason, prefix, _segment(prefix, dep.assumed_value, new))
         store.update_fact(dep.fact_id, stale_reason=reason)
         flagged.add(dep.fact_id)

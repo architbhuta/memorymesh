@@ -222,6 +222,40 @@ def test_flagging_twice_does_not_duplicate_the_reason(store):
     assert store.get_fact(dep_id).stale_reason == first
 
 
+
+def test_rolling_back_to_the_assumed_value_clears_the_flag(store):
+    old = fact(store, PY, "3.10")
+    dep_id = dependent(store, [PY])
+    o, n = replace(store, PY, old, "3.12", "2026-03-01")
+    deps.propagate(store, o, n, "2026-03-01")
+    o, n = replace(store, PY, n.id, "3.10", "2026-04-01")
+    assert deps.propagate(store, o, n, "2026-04-01") == []
+    assert store.get_fact(dep_id).stale_reason is None
+
+
+def test_rolling_back_one_dependency_keeps_the_other_reason(store):
+    py, db = fact(store, PY, "3.10"), fact(store, DB, "mysql")
+    dep_id = dependent(store, [PY, DB])
+    o, n = replace(store, PY, py, "3.12", "2026-03-01")
+    deps.propagate(store, o, n, "2026-03-01")
+    o2, n2 = replace(store, DB, db, "postgres", "2026-03-02")
+    deps.propagate(store, o2, n2, "2026-03-02")
+    o, n = replace(store, PY, n.id, "3.10", "2026-04-01")
+    deps.propagate(store, o, n, "2026-04-01")
+    assert store.get_fact(dep_id).stale_reason == (
+        "Depends on prod-server-1.database (global), which changed from mysql to postgres on 2026-03-02")
+
+
+def test_a_matching_value_leaves_an_unrelated_reason_alone(store):
+    py, db = fact(store, PY, "3.10"), fact(store, DB, "mysql")
+    dep_id = dependent(store, [PY, DB])
+    o, n = replace(store, DB, db, "postgres", "2026-03-02")
+    deps.propagate(store, o, n, "2026-03-02")
+    before = store.get_fact(dep_id).stale_reason
+    o, n = replace(store, PY, py, "3.10", "2026-04-01")      # same value again: nothing changed
+    assert deps.propagate(store, o, n, "2026-04-01") == []
+    assert store.get_fact(dep_id).stale_reason == before
+
 # -- confirm_still_valid -----------------------------------------------------------
 
 def stale_setup(store):
@@ -342,3 +376,14 @@ def test_engine_disputed_fact_does_not_flag_until_promoted(eng, store):
     out = eng.ingest(Claim("prod-server-1", "python_version", "Python 3.12", "sensor"), now="2026-03-02")
     assert "promoted" in out.refs and out.stale == (dep_id,)
     assert "changed from 3.10 to 3.12" in store.get_fact(dep_id).stale_reason
+
+
+def test_engine_rollback_clears_the_stale_answer(eng, store):
+    from memorymesh.retrieval import ask
+    dep_id = seed(eng)
+    eng.ingest(Claim("prod-server-1", "python_version", "Python 3.12", "doc"), now="2026-03-01")
+    assert store.get_fact(dep_id).stale_reason is not None
+    eng.ingest(Claim("prod-server-1", "python_version", "Python 3.10", "doc"), now="2026-04-01")
+    assert store.get_fact(dep_id).stale_reason is None
+    assert ask(store, "Which facts might be outdated?", now="2026-04-02").answer == \
+        "Nothing is flagged as possibly outdated."
