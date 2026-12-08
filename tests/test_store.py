@@ -243,7 +243,7 @@ def test_reset_clears_everything(store):
     store.add_decision(action="ADD", outcome="o", rule="r", created_at="d", new_fact_id=a)
     store.reset()
     assert (store.all_facts(), store.links(), store.all_dependencies(), store.decisions(), store.list_sources()) == ([], [], [], [], [])
-    assert fact(store) == 1 or fact(store) > 0          # still usable
+    assert store.get_fact(fact(store)) is not None       # still usable
 
 
 def test_file_database_persists(tmp_path):

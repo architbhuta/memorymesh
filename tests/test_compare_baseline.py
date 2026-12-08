@@ -35,6 +35,26 @@ def test_the_result_does_not_depend_on_tuning_k():
     assert max(results.values()) <= 4 < 12, results
 
 
+def test_the_result_does_not_depend_on_the_tie_break_either(monkeypatch):
+    """Ties in overlap go to the newest sentence. Going to the oldest instead must not change
+    the verdict at any k: the baseline is weak by design, not by a tuned choice."""
+    from baseline import compare, naive_memory
+
+    class OldestFirst(naive_memory.NaiveMemory):
+        def retrieve(self, question, k=None):
+            k = self.k if k is None else self._check_k(k)
+            q = naive_memory.tokens(question)
+            hits = [(len(q & t), e) for e, t in zip(self.entries, self._tokens) if q & t]
+            hits.sort(key=lambda se: (-se[0], se[1].index))
+            return [e for _, e in hits[:k]]
+
+    newest = sweep(range(1, 18))
+    monkeypatch.setattr(compare, "NaiveMemory", OldestFirst)
+    results = sweep(range(1, 18))
+    assert results != newest                    # the other tie-break really ran
+    assert max(results.values()) <= 4 < 12, results
+
+
 def test_rows_carry_both_answers_and_their_verdicts(cmp):
     r = cmp.rows[0]
     assert r.memorymesh == "Python 3.12" and r.memorymesh_correct
